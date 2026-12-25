@@ -44,13 +44,14 @@ Fraud_Resistant_Product_Recommendation_System/
 │   ├── load_data.py       # load and clean the ratings
 │   ├── inject_attacks.py  # simulated fake rating profiles with labels
 │   ├── features.py        # rating-behaviour features per user
-│   └── detect.py          # Isolation Forest, Random Forest, reasons, product reliability
+│   ├── detect.py          # Isolation Forest, Random Forest, reasons, product reliability
+│   └── recommend.py       # collaborative filtering, raw vs cleaned ratings, safer picks
 ├── models/          # saved models (not in git)
 ├── requirements.txt
 └── README.md
 ```
 
-Later steps add `src/recommend.py` and `src/build_db.py`.
+A later step adds `src/build_db.py`.
 
 ## Dataset
 
@@ -85,7 +86,7 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m src.load_data --reviews --meta   # clean ratings, saved to dataset/processed/
 jupyter notebook notebooks/01_data_analysis.ipynb
-# then notebooks 02, 03 and 04 in order
+# then notebooks 02, 03, 04 and 05 in order
 ```
 
 ## Simulated attacks and features
@@ -130,11 +131,27 @@ Test sets hold 30% of genuine users the models never trained on. "Seen" adds ran
 
 All 50 attacked products are flagged: 39 as Highly suspicious and 11 as Some suspicious activity. No genuine product is Highly suspicious; 804 of 25,562 (3.1%) get Some suspicious activity.
 
-To be added: Precision@10, NDCG@10 and Hit Ratio@10 of attacked products, with and without cleaning.
+### Recommendations with and without the suspicious ratings
+
+Every model is trained on genuine ratings only (**no attack**), on genuine plus fake ratings (**attacked**), and on the attacked data minus every rating the detector flagged (**cleaned**). 20,000 genuine users each hide their latest 4 or 5 star rating. Cleaning removes 74% of fake ratings and 0.11% of genuine ones.
+
+| Model | NDCG@10 no attack / attacked / cleaned | Boosted products in top 10, per 1,000 lists | Top 10 unchanged vs no attack, attacked / cleaned |
+| --- | --- | --- | --- |
+| User-based kNN (k=50) | 0.040 / 0.041 / 0.040 | 3.6 / 11.2 / 4.7 | 96.8% / 97.4% |
+| Item-based kNN (k=50) | 0.038 / 0.039 / 0.038 | 18.2 / 0.2 / 7.8 | 89.2% / 95.1% |
+| TruncatedSVD (50 factors) | 0.023 / 0.023 / 0.023 | 0 / 0 / 0 | 88.9% / 96.7% |
+| Most popular | 0.015 / 0.015 / 0.015 | 0 / 0 / 0 | 100% / 100% |
+
+- **User-based kNN**, the model shilling attacks are designed to fool, shows boosted products three times as often after the attack. Cleaning brings that back close to the no-attack level.
+- **Item-based kNN** and **TruncatedSVD** are hurt differently: the attack changes about one in nine of their recommendations. Cleaning restores most of them.
+- Recommendation quality (NDCG@10) stays the same after cleaning.
+- For any product, `safer_similar_products` lists similar products (item kNN on cleaned ratings) that are Reliable and well rated.
 
 ## Limits
 
 - Results are measured on simulated attacks; real fraud may look different.
+- The detector misses most burst profiles, so some fake ratings stay in the cleaned data.
+- "Similar products" come from rating patterns only, so on sparse data some picks are only loosely related.
 - The demo uses the Amazon dataset, not live Amazon or Flipkart pages. Flipkart is not included because no public Flipkart dataset with user IDs and rating timestamps was found.
 
 ## Dataset credit
