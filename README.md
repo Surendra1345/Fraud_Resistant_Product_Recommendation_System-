@@ -43,13 +43,14 @@ Fraud_Resistant_Product_Recommendation_System/
 ├── src/
 │   ├── load_data.py       # load and clean the ratings
 │   ├── inject_attacks.py  # simulated fake rating profiles with labels
-│   └── features.py        # rating-behaviour features per user
+│   ├── features.py        # rating-behaviour features per user
+│   └── detect.py          # Isolation Forest, Random Forest, reasons, product reliability
 ├── models/          # saved models (not in git)
 ├── requirements.txt
 └── README.md
 ```
 
-Later steps add `src/detect.py`, `src/recommend.py` and `src/build_db.py`.
+Later steps add `src/recommend.py` and `src/build_db.py`.
 
 ## Dataset
 
@@ -84,7 +85,7 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m src.load_data --reviews --meta   # clean ratings, saved to dataset/processed/
 jupyter notebook notebooks/01_data_analysis.ipynb
-# then notebooks/02_attacks_and_features.ipynb
+# then notebooks 02, 03 and 04 in order
 ```
 
 ## Simulated attacks and features
@@ -109,7 +110,27 @@ Defaults: 3% fake profiles (2,843), 50 target products, profile lengths and help
 
 ## Results
 
-To be added after evaluation: detection precision, recall and F1 per attack type, and Precision@10, NDCG@10 and Hit Ratio@10 of attacked products, with and without cleaning.
+### Detecting suspicious users (Video Games, simulated attacks)
+
+Test sets hold 30% of genuine users the models never trained on. "Seen" adds random and average attacks; "unseen" adds bandwagon and burst attacks, which were never used for training.
+
+| Model | Test set | Precision | Recall | F1 | ROC-AUC |
+| --- | --- | --- | --- | --- | --- |
+| Isolation Forest (no labels) | seen | 0.02 | 0.02 | 0.02 | 0.86 |
+| Isolation Forest (no labels) | unseen | 0.07 | 0.02 | 0.03 | 0.85 |
+| Random Forest + IF score | seen | 0.88 | 0.99 | 0.93 | 1.00 |
+| Random Forest + IF score | unseen | 0.93 | 0.50 | 0.65 | 0.87 |
+
+- Isolation Forest ranks users reasonably (ROC-AUC 0.85) but its top flags are mostly unusual genuine shoppers, so on its own it is not precise.
+- Random Forest catches 99% of seen attacks and 95% of unseen bandwagon attacks, but only 5% of burst profiles: each burst profile looks like a genuine one-session shopper. Bursts show up at the product level instead.
+- Adding the Isolation Forest score does not change Random Forest's F1 here; both versions are reported in notebook 04.
+- The most important features are timing (active span, gaps between ratings, ratings per day) and deviation from product averages (WDMA, RDMA).
+
+### Product reliability
+
+All 50 attacked products are flagged: 39 as Highly suspicious and 11 as Some suspicious activity. No genuine product is Highly suspicious; 804 of 25,562 (3.1%) get Some suspicious activity.
+
+To be added: Precision@10, NDCG@10 and Hit Ratio@10 of attacked products, with and without cleaning.
 
 ## Limits
 
