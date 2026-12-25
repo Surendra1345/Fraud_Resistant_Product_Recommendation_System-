@@ -41,17 +41,19 @@ Fraud_Resistant_Product_Recommendation_System/
 ├── dataset/         # data files (not in git; see Dataset below)
 ├── notebooks/       # 01_data_analysis ... 06_demo
 ├── src/
-│   └── load_data.py # load and clean the ratings
+│   ├── load_data.py       # load and clean the ratings
+│   ├── inject_attacks.py  # simulated fake rating profiles with labels
+│   └── features.py        # rating-behaviour features per user
 ├── models/          # saved models (not in git)
 ├── requirements.txt
 └── README.md
 ```
 
-Later steps add `src/inject_attacks.py`, `src/features.py`, `src/detect.py`, `src/recommend.py` and `src/build_db.py`.
+Later steps add `src/detect.py`, `src/recommend.py` and `src/build_db.py`.
 
 ## Dataset
 
-[Amazon Reviews 2023](https://amazon-reviews-2023.github.io/) from McAuley Lab, UCSD. This project uses the Video Games category.
+[Amazon Reviews 2023](https://amazon-reviews-2023.github.io/) from McAuley Lab, UCSD. This project uses the Video Games category: its 5-core file is dense enough for collaborative filtering and small enough to run on a laptop. The pipeline works on any category's 5-core files; only the file names change.
 
 | File | Size | Needed | Download |
 | --- | --- | --- | --- |
@@ -82,7 +84,23 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m src.load_data --reviews --meta   # clean ratings, saved to dataset/processed/
 jupyter notebook notebooks/01_data_analysis.ipynb
+# then notebooks/02_attacks_and_features.ipynb
 ```
+
+## Simulated attacks and features
+
+Amazon Reviews 2023 has no fraud labels, so `src/inject_attacks.py` adds fake rating profiles whose labels we know. Each profile pushes one weak product to 5 stars and rates filler products to blend in.
+
+| Attack | Fillers | Used for |
+| --- | --- | --- |
+| Random | random ratings around the overall average | training |
+| Average | each product's own average rating | training |
+| Bandwagon | popular products rated 5, plus random fillers | held-out testing |
+| Burst | groups of 10 profiles rate the same target within 3 days | held-out testing |
+
+Defaults: 3% fake profiles (2,843), 50 target products, profile lengths and helpful-vote and verified-purchase values copied from real users. On the Video Games data this adds 23,741 ratings and lifts the target products' average from 3.59 to 4.71 stars.
+
+`src/features.py` turns every user into 17 features in five groups: rating stats, deviation from product averages (including RDMA and WDMA), similarity to other users (DegSim, profile length variance), timing (active span, gaps, ratings per day) and reliability (verified share, helpful votes).
 
 ## Workflow
 
