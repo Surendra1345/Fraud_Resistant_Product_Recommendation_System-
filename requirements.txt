@@ -1,0 +1,8 @@
+# Tested with Python 3.13 and the versions in brackets.
+pandas>=2.2        # [3.1.2]
+numpy>=1.26        # [2.5.5]
+scikit-learn>=1.4  # [1.10.0]
+matplotlib>=3.8    # [3.11.2]
+seaborn>=0.13      # [0.13.2]
+notebook>=7.0      # Jupyter Notebook
+# SQLite comes built into Python (sqlite3), so it needs no install.

@@ -1,1 +1,103 @@
-# Fraud_Resistant_Product_Recommendation_System-
+# Fraud-Resistant Product Recommendation System Using Machine Learning
+
+Detects suspicious rating behaviour on Amazon products and recommends products using only ratings judged reliable.
+
+Classic machine learning only: Isolation Forest, Random Forest and collaborative filtering. No NLP and no deep learning.
+
+> The system flags **suspicious patterns, not proven fraud**. Detection accuracy is measured on simulated attacks injected into real data.
+
+## Problem statement
+
+Shoppers and recommendation systems both rely on star ratings, but ratings can be manipulated: a product may get a sudden burst of 5-star ratings from new or one-off accounts. Standard collaborative filtering treats every rating as genuine, so manipulated products climb the rankings and get recommended. This project detects suspicious rating behaviour, measures how reliable each product's ratings are, and builds recommendations only from reliable ratings.
+
+## Approach
+
+1. Load Amazon Reviews 2023 ratings for the Video Games category (5-core).
+2. Inject simulated attacks (fake rating profiles) so there are known suspicious ratings to learn from and test against.
+3. Engineer rating-behaviour features for each user.
+4. **Isolation Forest** scores every user for unusual behaviour, without labels.
+5. **Random Forest** classifies users as suspicious or normal, using the features and the Isolation Forest score.
+6. Each product gets a reliability score and a cleaned average rating.
+7. **Collaborative filtering** recommends similar and personalised products from reliable ratings only.
+8. A Jupyter demo notebook shows the results for any product or user.
+
+## Tech stack
+
+| Technology | Purpose |
+| --- | --- |
+| Python | Main programming language |
+| Pandas | Loading, cleaning and feature engineering |
+| NumPy | Numerical calculations |
+| Scikit-learn | Isolation Forest, Random Forest, collaborative filtering, metrics |
+| Matplotlib | Evaluation and demo charts |
+| Seaborn | Exploratory data analysis |
+| SQLite | Stored results for the demo (built into Python) |
+| Jupyter Notebook | Experiments and the demo |
+
+## Project structure
+
+```
+Fraud_Resistant_Product_Recommendation_System/
+├── dataset/         # data files (not in git; see Dataset below)
+├── notebooks/       # 01_data_analysis ... 06_demo
+├── src/
+│   └── load_data.py # load and clean the ratings
+├── models/          # saved models (not in git)
+├── requirements.txt
+└── README.md
+```
+
+Later steps add `src/inject_attacks.py`, `src/features.py`, `src/detect.py`, `src/recommend.py` and `src/build_db.py`.
+
+## Dataset
+
+[Amazon Reviews 2023](https://amazon-reviews-2023.github.io/) from McAuley Lab, UCSD. This project uses the Video Games category.
+
+| File | Size | Needed | Download |
+| --- | --- | --- | --- |
+| `Video_Games.csv.gz` | 12.8 MB | Yes | [5-core ratings](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/5core/rating_only/Video_Games.csv.gz) |
+| `Video_Games.train.csv.gz`, `.valid`, `.test` | 18.7 MB total | For evaluation | [train](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/5core/timestamp_w_his/Video_Games.train.csv.gz), [valid](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/5core/timestamp_w_his/Video_Games.valid.csv.gz), [test](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/5core/timestamp_w_his/Video_Games.test.csv.gz) |
+| `meta_Video_Games.jsonl.gz` | 103 MB | For product names | [metadata](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw/meta_categories/meta_Video_Games.jsonl.gz) |
+| `Video_Games.jsonl.gz` | 814 MB | For helpful votes and verified purchase | [full reviews](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw/review_categories/Video_Games.jsonl.gz) |
+
+Put the files in `dataset/`, or set `FRAUD_DATASET_DIR` to the folder that holds them. From the full review file, only `helpful_vote` and `verified_purchase` are read; the review text is never used. The first run saves those two fields to `dataset/review_signals.csv.gz`, so the 814 MB file is needed only once.
+
+**5-core data at a glance** (checked Dec 25, 2026)
+
+| | Value |
+| --- | --- |
+| Ratings | 814,586 |
+| Users | 94,762 |
+| Products | 25,612 |
+| Dates | Oct 22, 1999 to Sep 2, 2023 |
+| Mean rating | 4.27 (64% are 5 stars) |
+| Verified purchases | 77% |
+| Official split | 736,827 train / 34,510 valid / 43,249 test |
+
+## Setup
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m src.load_data --reviews --meta   # clean ratings, saved to dataset/processed/
+jupyter notebook notebooks/01_data_analysis.ipynb
+```
+
+## Workflow
+
+- `dev` is the default branch. Nobody commits to it directly.
+- Every change gets its own branch from `dev` and a pull request into `dev`.
+
+## Results
+
+To be added after evaluation: detection precision, recall and F1 per attack type, and Precision@10, NDCG@10 and Hit Ratio@10 of attacked products, with and without cleaning.
+
+## Limits
+
+- Results are measured on simulated attacks; real fraud may look different.
+- The demo uses the Amazon dataset, not live Amazon or Flipkart pages. Flipkart is not included because no public Flipkart dataset with user IDs and rating timestamps was found.
+
+## Dataset credit
+
+Hou, Y., Li, J., He, Z., Yan, A., Chen, X., and McAuley, J. (2024). *Bridging Language and Items for Retrieval and Recommendation.* arXiv:2403.03952.
