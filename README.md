@@ -45,13 +45,14 @@ Fraud_Resistant_Product_Recommendation_System/
 │   ├── inject_attacks.py  # simulated fake rating profiles with labels
 │   ├── features.py        # rating-behaviour features per user
 │   ├── detect.py          # Isolation Forest, Random Forest, reasons, product reliability
-│   └── recommend.py       # collaborative filtering, raw vs cleaned ratings, safer picks
+│   ├── recommend.py       # collaborative filtering, raw vs cleaned ratings, safer picks
+│   ├── build_db.py        # SQLite database of results, product search and reports
+│   └── pipeline.py        # download the data and rebuild every result in one command
 ├── models/          # saved models (not in git)
 ├── requirements.txt
 └── README.md
 ```
 
-A later step adds `src/build_db.py`.
 
 ## Dataset
 
@@ -84,10 +85,25 @@ Put the files in `dataset/`, or set `FRAUD_DATASET_DIR` to the folder that holds
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m src.load_data --reviews --meta   # clean ratings, saved to dataset/processed/
+python -m src.pipeline           # downloads the data and builds every result (about 15 minutes the first time)
 jupyter notebook notebooks/01_data_analysis.ipynb
-# then notebooks 02, 03, 04 and 05 in order
 ```
+
+The notebooks run in order, 01 to 05, and each one explains its step with charts. `python -m src.pipeline` runs the same steps without charts and skips any step whose files already exist. `python -m src.pipeline --upto clean` stops after a given step.
+
+## Run it on your phone (Google Colab)
+
+Tap a badge to open a notebook in Google Colab, then tap **Runtime > Run all**. The first code cell downloads the code and data and builds what that notebook needs, so the first run takes 15 to 20 minutes. Nothing needs installing.
+
+| Notebook | Open |
+| --- | --- |
+| 05 Recommendations (needs every step before it, so it builds the most) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/05_recommendations.ipynb) |
+| 04 Random Forest and product reliability | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/04_random_forest_and_reliability.ipynb) |
+| 03 Isolation Forest | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/03_isolation_forest.ipynb) |
+| 02 Attacks and features | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/02_attacks_and_features.ipynb) |
+| 01 Data analysis | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/01_data_analysis.ipynb) |
+
+Colab opens the notebooks from the `dev` branch, so a change shows up there once its pull request is merged. Each notebook opens in its own Colab session, and Colab deletes the files when the session ends.
 
 ## Simulated attacks and features
 
@@ -146,6 +162,20 @@ Every model is trained on genuine ratings only (**no attack**), on genuine plus 
 - **Item-based kNN** and **TruncatedSVD** are hurt differently: the attack changes about one in nine of their recommendations. Cleaning restores most of them.
 - Recommendation quality (NDCG@10) stays the same after cleaning.
 - For any product, `safer_similar_products` lists similar products (item kNN on cleaned ratings) that are Reliable and well rated.
+
+### Results database (SQLite)
+
+`python -m src.build_db` stores the results in `dataset/fraud_results.db`, using SQLite, which is built into Python.
+
+| Table | Rows | What it holds |
+| --- | --- | --- |
+| `products` | 25,612 | name, reliability score, verdict, average rating before and after cleaning |
+| `suspicious_users` | 2,285 | flagged users with their three reasons |
+| `product_reasons` | 32,715 | the most common warning signs among each product's flagged raters |
+| `similar_products` | 1,245,009 | up to 50 similar products per product (item kNN on cleaned ratings) |
+| `detection_metrics`, `recommendation_metrics` | 2, 12 | results from notebooks 04 and 05 |
+
+`search_products`, `product_report` and `safer_picks` in `src/build_db.py` answer the demo's questions with SQL: find a product by name, explain its verdict in plain sentences, and list Reliable similar products.
 
 ## Limits
 
