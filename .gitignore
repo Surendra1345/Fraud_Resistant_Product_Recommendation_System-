@@ -1,0 +1,27 @@
+# Data: downloaded and generated files stay out of git
+dataset/*
+!dataset/.gitkeep
+
+# Trained models and databases
+models/*
+!models/.gitkeep
+*.pkl
+*.db
+*.sqlite
+*.csv.gz
+*.jsonl.gz
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
