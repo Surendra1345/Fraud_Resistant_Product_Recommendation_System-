@@ -183,6 +183,19 @@ def search_products(conn: sqlite3.Connection, text: str, limit: int = 10) -> pd.
     return pd.read_sql_query(sql, conn, params=[text.strip(), *params, limit])
 
 
+ASIN_IN_LINK = re.compile(r"/(?:dp|gp/product|product-reviews)/([A-Z0-9]{10})")
+
+
+def find_products(conn: sqlite3.Connection, query: str, limit: int = 10) -> pd.DataFrame:
+    """Search by product name, product id, or a pasted Amazon product link.
+
+    A link works only when that product is in the dataset; nothing is fetched
+    from the internet.
+    """
+    match = ASIN_IN_LINK.search(query)
+    return search_products(conn, match.group(1) if match else query, limit=limit)
+
+
 def product_report(conn: sqlite3.Connection, asin: str) -> dict:
     """Verdict, ratings before and after cleaning, and why, in plain sentences."""
     row = pd.read_sql_query("SELECT * FROM products WHERE parent_asin = ?", conn, params=[asin])

@@ -39,7 +39,7 @@ Shoppers and recommendation systems both rely on star ratings, but ratings can b
 ```
 Fraud_Resistant_Product_Recommendation_System/
 ├── dataset/         # data files (not in git; see Dataset below)
-├── notebooks/       # 01_data_analysis ... 06_demo
+├── notebooks/       # 01_data_analysis ... 05_recommendations, 06_demo
 ├── src/
 │   ├── load_data.py       # load and clean the ratings
 │   ├── inject_attacks.py  # simulated fake rating profiles with labels
@@ -86,10 +86,10 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m src.pipeline           # downloads the data and builds every result (about 15 minutes the first time)
-jupyter notebook notebooks/01_data_analysis.ipynb
+jupyter notebook notebooks/06_demo.ipynb
 ```
 
-The notebooks run in order, 01 to 05, and each one explains its step with charts. `python -m src.pipeline` runs the same steps without charts and skips any step whose files already exist. `python -m src.pipeline --upto clean` stops after a given step.
+The notebooks run in order, 01 to 06, and each one explains its step with charts; 06 is the demo. `python -m src.pipeline` runs the same steps without charts and skips any step whose files already exist. `python -m src.pipeline --upto clean` stops after a given step.
 
 ## Run it on your phone (Google Colab)
 
@@ -97,6 +97,7 @@ Tap a badge to open a notebook in Google Colab, then tap **Runtime > Run all**. 
 
 | Notebook | Open |
 | --- | --- |
+| **06 Demo: type a product, see if its rating is trustworthy (start here)** | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/06_demo.ipynb) |
 | 05 Recommendations (needs every step before it, so it builds the most) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/05_recommendations.ipynb) |
 | 04 Random Forest and product reliability | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/04_random_forest_and_reliability.ipynb) |
 | 03 Isolation Forest | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/03_isolation_forest.ipynb) |
@@ -176,6 +177,18 @@ Every model is trained on genuine ratings only (**no attack**), on genuine plus 
 | `detection_metrics`, `recommendation_metrics` | 2, 12 | results from notebooks 04 and 05 |
 
 `search_products`, `product_report` and `safer_picks` in `src/build_db.py` answer the demo's questions with SQL: find a product by name, explain its verdict in plain sentences, and list Reliable similar products.
+
+### Demo (notebook 06)
+
+Type a product name, or paste an Amazon link to a product in the dataset, and the demo shows its verdict and reliability score, why (share of ratings from flagged accounts, the average with and without them, the most common warning signs), and up to 5 safer similar products. Example output for the most boosted product:
+
+```
+Havit RGB Mechanical Gaming Keyboard Blue Switch LED Backlit Wired Keyboards 104 Keys with...
+Verdict: HIGHLY SUSPICIOUS  (reliability 10 / 100)
+ - 55 of its 61 ratings (90%) come from accounts flagged as suspicious.
+ - Without those ratings, its average falls from 4.92 to 4.17 stars.
+ - Most common warning signs among those accounts: account active for only a short time (55 accounts); ...
+```
 
 ## Limits
 
