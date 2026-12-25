@@ -1,0 +1,227 @@
+"""Download the data and rebuild every result in one go.
+
+The notebooks explain each step with charts. This module runs the same steps
+without charts, so a fresh machine (for example Google Colab on a phone) can
+get every file a notebook needs:
+
+    python -m src.pipeline              # everything, up to the SQLite database
+    python -m src.pipeline --upto clean # stop after a given step
+
+Each step is skipped when its output files already exist, so running it again
+is quick. Steps, in order:
+
+    raw        download the dataset files (about 930 MB, once)
+    clean      notebook 01: clean ratings, review signals, product names
+    features   notebook 02: simulated attacks and user features
+    isolation  notebook 03: Isolation Forest
+    detection  notebook 04: Random Forest, user scores, product reliability
+    recommend  notebook 05: collaborative filtering results, item kNN model
+    database   SQLite database for the demo (notebook 06)
+"""
+
+from __future__ import annotations
+
+import argparse
+import pickle
+import time
+import urllib.request
+from pathlib import Path
+
+import pandas as pd
+
+from src import load_data as ld
+
+MODELS_DIR = ld.PROJECT_ROOT / "models"
+BASE_URL = "https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023"
+DOWNLOADS = {
+    ld.RATINGS_FILE: f"{BASE_URL}/benchmark/5core/rating_only/Video_Games.csv.gz",
+    ld.META_FILE: f"{BASE_URL}/raw/meta_categories/meta_Video_Games.jsonl.gz",
+    ld.REVIEWS_FILE: f"{BASE_URL}/raw/review_categories/Video_Games.jsonl.gz",
+}
+
+STEPS = ["raw", "clean", "features", "isolation", "detection", "recommend", "database"]
+OUTPUTS = {
+    "raw": [ld.RATINGS_FILE, ld.META_FILE],
+    "clean": [ld.PROCESSED_FILE, ld.PRODUCTS_FILE],
+    "features": [
+        ld.PROCESSED_DIR / "ratings_with_attacks.pkl",
+        ld.PROCESSED_DIR / "user_labels.csv",
+        ld.PROCESSED_DIR / "user_features.pkl",
+    ],
+    "isolation": [MODELS_DIR / "isolation_forest.pkl"],
+    "detection": [
+        MODELS_DIR / "random_forest.pkl",
+        ld.PROCESSED_DIR / "user_scores.pkl",
+        ld.PROCESSED_DIR / "product_reliability.pkl",
+        ld.PROCESSED_DIR / "ratings_scored.pkl",
+        ld.PROCESSED_DIR / "detection_metrics.csv",
+    ],
+    "recommend": [
+        ld.PROCESSED_DIR / "recommendation_metrics.csv",
+        MODELS_DIR / "item_knn_cleaned.pkl",
+    ],
+    "database": [ld.DATASET_DIR / "fraud_results.db"],
+}
+
+
+def _done(step: str) -> bool:
+    return all(Path(p).exists() for p in OUTPUTS[step])
+
+
+def _download(url: str, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".part")
+    print(f"Downloading {path.name} ...", flush=True)
+    urllib.request.urlretrieve(url, tmp)
+    tmp.rename(path)
+
+
+# --------------------------------------------------------------------------- steps
+
+
+def step_raw() -> None:
+    for path, url in DOWNLOADS.items():
+        if path == ld.REVIEWS_FILE and ld.REVIEW_SIGNALS_FILE.exists():
+            continue  # the small extract is already there
+        if not path.exists():
+            _download(url, path)
+
+
+def step_clean() -> None:
+    ratings, _ = ld.preprocess_ratings(ld.load_ratings())
+    pairs = set(zip(ratings["user_id"], ratings["parent_asin"]))
+    ratings = ld.add_review_signals(ratings, ld.get_review_signals(pairs=pairs))
+    products = ld.load_product_meta(asins=set(ratings["parent_asin"]))
+    ld.save_processed(products, ld.PRODUCTS_FILE)
+    ld.save_processed(ratings)
+
+
+def step_features() -> None:
+    from src import features as ft
+    from src import inject_attacks as ia
+
+    ratings = ld.load_processed()
+    attacked, user_labels = ia.inject_attacks(ratings, ia.AttackConfig())
+    data = ft.build_user_features(attacked).join(user_labels.set_index("user_id"))
+    attacked.to_pickle(ld.PROCESSED_DIR / "ratings_with_attacks.pkl")
+    user_labels.to_csv(ld.PROCESSED_DIR / "user_labels.csv", index=False)
+    data.to_pickle(ld.PROCESSED_DIR / "user_features.pkl")
+
+
+def step_isolation() -> None:
+    from src import detect as dt
+
+    data = pd.read_pickle(ld.PROCESSED_DIR / "user_features.pkl")
+    iso = dt.fit_isolation_forest(dt.make_splits(data).train)
+    MODELS_DIR.mkdir(exist_ok=True)
+    with open(MODELS_DIR / "isolation_forest.pkl", "wb") as f:
+        pickle.dump(iso, f)
+
+
+def step_detection() -> None:
+    """Same steps as notebook 04, without the charts."""
+    from src import detect as dt
+
+    data = pd.read_pickle(ld.PROCESSED_DIR / "user_features.pkl")
+    splits = dt.make_splits(data)
+    with open(MODELS_DIR / "isolation_forest.pkl", "rb") as f:
+        iso = pickle.load(f)
+    for df in (splits.train, splits.test_seen, splits.test_unseen):
+        df[dt.IF_SCORE] = dt.isolation_scores(iso, df)
+    X_train, y_train = splits.train[dt.RF_FEATURES], splits.train["is_fake"]
+
+    rf, _ = dt.tune_random_forest(X_train, y_train)
+    oof = dt.out_of_fold_probs(rf, X_train, y_train)
+    threshold = dt.choose_threshold(y_train, oof, min_precision=0.9)
+
+    results = {}
+    for name, df in {"seen attacks": splits.test_seen, "unseen attacks": splits.test_unseen}.items():
+        p = rf.predict_proba(df[dt.RF_FEATURES])[:, 1]
+        results[name] = dt.evaluate(df["is_fake"], p >= threshold, p)
+
+    importance = dt.feature_importance(rf)
+    all_users = pd.concat(
+        [splits.train, splits.test_seen, splits.test_unseen[splits.test_unseen["is_fake"]]]
+    )
+    all_users = all_users[~all_users.index.duplicated()]
+    p = pd.Series(rf.predict_proba(all_users[dt.RF_FEATURES])[:, 1], index=all_users.index)
+    p.loc[splits.train.index] = oof
+    user_scores = all_users[["is_fake", "attack_type", "split"]].assign(p_suspicious=p)
+    user_scores["flagged"] = user_scores["p_suspicious"] >= threshold
+
+    directions = dt.reason_directions(splits.train)
+    genuine_ref = splits.train[~splits.train["is_fake"]]
+    flagged = all_users.loc[user_scores.index[user_scores["flagged"]]]
+    user_scores.loc[flagged.index, "reasons"] = dt.explain_users(
+        flagged, genuine_ref, importance, directions
+    )
+
+    ratings = pd.read_pickle(ld.PROCESSED_DIR / "ratings_with_attacks.pkl")
+    ratings = ratings.join(user_scores[["p_suspicious"]], on="user_id")
+    ratings["suspicious_rating"] = ratings["p_suspicious"] >= threshold
+    products = dt.product_reliability(ratings, user_scores, threshold)
+    labels = pd.read_csv(ld.PROCESSED_DIR / "user_labels.csv")
+    products["attacked"] = products.index.isin(set(labels.loc[labels["is_fake"], "target_asin"]))
+
+    with open(MODELS_DIR / "random_forest.pkl", "wb") as f:
+        pickle.dump({"model": rf, "threshold": threshold, "features": dt.RF_FEATURES}, f)
+    user_scores.to_pickle(ld.PROCESSED_DIR / "user_scores.pkl")
+    products.to_pickle(ld.PROCESSED_DIR / "product_reliability.pkl")
+    ratings.to_pickle(ld.PROCESSED_DIR / "ratings_scored.pkl")
+    pd.DataFrame(results).T.to_csv(ld.PROCESSED_DIR / "detection_metrics.csv")
+
+
+def step_recommend() -> None:
+    from src import recommend as rc
+
+    ratings = pd.read_pickle(ld.PROCESSED_DIR / "ratings_scored.pkl")
+    reliability = pd.read_pickle(ld.PROCESSED_DIR / "product_reliability.pkl")
+    targets = reliability.index[reliability["attacked"]]
+    results, fitted = rc.run_experiment(ratings, targets, n_users=20_000, verbose=False)
+    results["scenario"] = results["scenario"].map(rc.SCENARIO_LABELS)
+    results.to_csv(ld.PROCESSED_DIR / "recommendation_metrics.csv", index=False)
+    with open(MODELS_DIR / "item_knn_cleaned.pkl", "wb") as f:
+        pickle.dump({"model": fitted[("item_knn", "cleaned")], "index": fitted["index"]}, f)
+
+
+def step_database() -> None:
+    from src import build_db
+
+    build_db.build_database()
+
+
+RUNNERS = {
+    "raw": step_raw,
+    "clean": step_clean,
+    "features": step_features,
+    "isolation": step_isolation,
+    "detection": step_detection,
+    "recommend": step_recommend,
+    "database": step_database,
+}
+
+
+def ensure(upto: str = "database") -> None:
+    """Run every step up to ``upto`` whose outputs are missing."""
+    if upto not in STEPS:
+        raise ValueError(f"upto must be one of {STEPS}")
+    ld.PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    MODELS_DIR.mkdir(exist_ok=True)
+    for step in STEPS[: STEPS.index(upto) + 1]:
+        if _done(step):
+            print(f"{step:10s} already done")
+            continue
+        start = time.time()
+        print(f"{step:10s} running ...", flush=True)
+        RUNNERS[step]()
+        print(f"{step:10s} done in {time.time() - start:.0f} s", flush=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Download the data and build every result.")
+    parser.add_argument("--upto", default="database", choices=STEPS)
+    ensure(parser.parse_args().upto)
+
+
+if __name__ == "__main__":
+    main()
