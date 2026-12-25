@@ -6,6 +6,12 @@ Classic machine learning only: Isolation Forest, Random Forest and collaborative
 
 > The system flags **suspicious patterns, not proven fraud**. Detection accuracy is measured on simulated attacks injected into real data.
 
+**Results in one line:** all 50 boosted products are flagged, no genuine product is called Highly suspicious, and cleaning brings boosted products in real users' top-10 lists from 11.2 back to 4.7 per 1,000 lists (3.6 with no attack), with recommendation quality unchanged.
+
+- **Try the demo:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/06_demo.ipynb)
+- **Project report:** [docs/report.md](docs/report.md)
+- **Viva notes:** [docs/viva_notes.md](docs/viva_notes.md)
+
 ## Problem statement
 
 Shoppers and recommendation systems both rely on star ratings, but ratings can be manipulated: a product may get a sudden burst of 5-star ratings from new or one-off accounts. Standard collaborative filtering treats every rating as genuine, so manipulated products climb the rankings and get recommended. This project detects suspicious rating behaviour, measures how reliable each product's ratings are, and builds recommendations only from reliable ratings.
@@ -47,7 +53,9 @@ Fraud_Resistant_Product_Recommendation_System/
 │   ├── detect.py          # Isolation Forest, Random Forest, reasons, product reliability
 │   ├── recommend.py       # collaborative filtering, raw vs cleaned ratings, safer picks
 │   ├── build_db.py        # SQLite database of results, product search and reports
-│   └── pipeline.py        # download the data and rebuild every result in one command
+│   ├── pipeline.py        # download the data and rebuild every result in one command
+│   └── make_figures.py    # charts for the report
+├── docs/            # report.md, viva_notes.md, figures/
 ├── models/          # saved models (not in git)
 ├── requirements.txt
 └── README.md
@@ -144,6 +152,8 @@ Test sets hold 30% of genuine users the models never trained on. "Seen" adds ran
 - Adding the Isolation Forest score does not change Random Forest's F1 here; both versions are reported in notebook 04.
 - The most important features are timing (active span, gaps between ratings, ratings per day) and deviation from product averages (WDMA, RDMA).
 
+![Recall by attack type](docs/figures/recall_by_attack.png)
+
 ### Product reliability
 
 All 50 attacked products are flagged: 39 as Highly suspicious and 11 as Some suspicious activity. No genuine product is Highly suspicious; 804 of 25,562 (3.1%) get Some suspicious activity.
@@ -162,6 +172,8 @@ Every model is trained on genuine ratings only (**no attack**), on genuine plus 
 - **User-based kNN**, the model shilling attacks are designed to fool, shows boosted products three times as often after the attack. Cleaning brings that back close to the no-attack level.
 - **Item-based kNN** and **TruncatedSVD** are hurt differently: the attack changes about one in nine of their recommendations. Cleaning restores most of them.
 - Recommendation quality (NDCG@10) stays the same after cleaning.
+![Boosted products in top-10 lists](docs/figures/boosted_exposure.png)
+
 - For any product, `safer_similar_products` lists similar products (item kNN on cleaned ratings) that are Reliable and well rated.
 
 ### Results database (SQLite)
