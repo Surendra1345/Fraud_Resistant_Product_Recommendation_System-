@@ -58,6 +58,12 @@ A small product with 2 flagged ratings out of 8 would score 75 on the plain shar
 **Why do 7 genuine products still get "Some suspicious activity"?**
 Enough of their ratings come from genuine accounts flagged by mistake (about 0.3% of genuine accounts) that even the cautious lower end is above 20%. None reaches Highly suspicious.
 
+**A product with 5 ratings scores 100. Is that trustworthy?**
+Only weakly. The website says "Low certainty" and "Too few ratings to be sure" for any product with fewer than 10 ratings, because one or two fake ratings would change the picture. Certainty is High when there are at least 30 ratings and the 95% range of the suspicious share is narrow.
+
+**Why compare a product's signals with products of a similar size?**
+Big products naturally collect more short-lived raters and bigger 3-day groups just by chance. Comparing Minecraft (457 ratings) with typical 5-rating products would wrongly call it unusual, so each product is compared with Reliable products in the same size band (1 to 9, 10 to 29, 30 to 99, 100 to 299, 300 or more ratings).
+
 **What collaborative filtering did you use?**
 User-based kNN, item-based kNN (50 neighbours, cosine similarity), TruncatedSVD with 50 factors, and a most-popular baseline. Each is trained on genuine-only, attacked, and cleaned ratings.
 

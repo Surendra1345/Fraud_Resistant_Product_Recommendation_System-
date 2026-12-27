@@ -47,10 +47,24 @@
     </section>
 
     <section id="result" class="result" hidden aria-live="polite">
+      <article class="card summary-card" id="summary-card">
+        <div class="s-icon" id="s-icon" aria-hidden="true"></div>
+        <div class="s-body">
+          <p class="eyebrow">In short</p>
+          <h2 id="s-head" class="s-head"></h2>
+          <p id="s-text" class="s-text"></p>
+          <p id="s-lowdata" class="s-lowdata" hidden></p>
+        </div>
+        <div class="s-cert" id="s-cert">
+          <span class="cert-dots" id="s-cert-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span id="s-cert-text" class="cert-text"></span>
+        </div>
+      </article>
+
       <div class="grid-top">
         <article class="card card-3d verdict-card" id="verdict-card">
           <div class="verdict-main">
-            <p class="eyebrow">Product</p>
+            <div class="sec-head"><span class="sec-n">1</span><p class="eyebrow">Verdict and score</p><button class="info" type="button" aria-label="What does this show?"><span aria-hidden="true">i</span><span class="tip" role="tooltip">The score is out of 100 and measures how much of the product's rating you can trust. 80 to 100 is Reliable, 50 to 79 Some suspicious activity, below 50 Highly suspicious. It is cautious: a product is only marked down when we are confident its ratings are suspicious.</span></button></div>
             <h2 id="p-title" class="p-title"></h2>
             <div class="verdict-row">
               <span id="p-pill" class="pill"></span>
@@ -58,8 +72,8 @@
             </div>
             <p id="p-summary" class="p-summary"></p>
           </div>
-          <div class="gauge-wrap" aria-hidden="true">
-            <div class="gauge-plate">
+          <div class="gauge-wrap">
+            <div class="gauge-plate" aria-hidden="true">
               <svg class="gauge" viewBox="0 0 200 200">
                 <defs>
                   <linearGradient id="g-shine" x1="0" y1="0" x2="0" y2="1">
@@ -78,43 +92,54 @@
               </div>
             </div>
             <p class="gauge-label">Reliability score</p>
+            <p id="g-basis" class="g-basis"></p>
           </div>
         </article>
 
         <article class="card card-3d why-card">
-          <h3>Why</h3>
+          <div class="sec-head"><span class="sec-n">2</span><h3>What its real rating is</h3><button class="info" type="button" aria-label="What does this show?"><span aria-hidden="true">i</span><span class="tip" role="tooltip">Grey bar: the star rating everyone sees. Coloured bar: the rating from genuine-looking accounts only, after removing every account our models flagged. If the coloured bar is lower, fake accounts were pushing the rating up.</span></button></div>
           <div class="bars3d" id="bars3d" aria-label="Average rating before and after removing suspicious ratings">
-            <div class="bar3d" data-kind="raw"><b class="bar-val"></b><div class="cube"><i class="f front"></i><i class="f top"></i><i class="f side"></i></div><span class="bar-lbl">All ratings</span></div>
-            <div class="bar3d" data-kind="clean"><b class="bar-val"></b><div class="cube"><i class="f front"></i><i class="f top"></i><i class="f side"></i></div><span class="bar-lbl">Without suspicious</span></div>
+            <div class="bar3d" data-kind="raw"><b class="bar-val"></b><div class="cube"><i class="f front"></i><i class="f top"></i><i class="f side"></i></div><span class="bar-lbl">Rating everyone sees</span></div>
+            <div class="bar3d" data-kind="clean"><b class="bar-val"></b><div class="cube"><i class="f front"></i><i class="f top"></i><i class="f side"></i></div><span class="bar-lbl">Genuine ratings only</span></div>
           </div>
-          <ul id="why-list" class="why-list"></ul>
+          <p id="why-line" class="why-line"></p>
+          <p id="signs-label" class="signs-label" hidden>Most common warning signs among the accounts we flagged:</p>
           <div id="signs" class="signs"></div>
           <p class="fine">These are suspicious patterns, not proven fraud.</p>
         </article>
       </div>
 
       <article class="card breakdown-card">
-        <div class="bd-head">
-          <h3>Detection breakdown</h3>
-          <p class="sub">How the models reached this verdict, and how this product compares with a typical Reliable product.</p>
-        </div>
+        <div class="sec-head"><span class="sec-n">3</span><h3>How sure we are, and why</h3><button class="info" type="button" aria-label="What does this show?"><span aria-hidden="true">i</span><span class="tip" role="tooltip">Left: how much evidence there is, and the likely share of ratings that come from suspicious accounts. Right: four warning signs of fake ratings, each compared with the normal range for genuine products.</span></button></div>
         <div class="bd-grid">
           <div class="bd-confidence">
-            <p class="bd-label">How sure is the result?</p>
-            <div class="ci" aria-hidden="true">
-              <div class="ci-track"><div id="ci-range" class="ci-range"></div><div id="ci-point" class="ci-point"></div></div>
-              <div class="ci-scale"><span>0%</span><span>50%</span><span>100%</span></div>
+            <p class="bd-label">How much evidence is there?</p>
+            <div class="cert-box" id="cert-box">
+              <span class="cert-dots" id="cert-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <div><b id="cert-level" class="cert-level"></b><p id="cert-why" class="cert-why"></p></div>
+            </div>
+            <p class="bd-label">Share of ratings from suspicious accounts</p>
+            <div class="ci">
+              <div class="ci-track" aria-hidden="true">
+                <span class="zone z-ok"></span><span class="zone z-some"></span><span class="zone z-high"></span>
+                <div id="ci-range" class="ci-range"></div><div id="ci-point" class="ci-point"></div>
+              </div>
+              <div class="ci-zones" aria-hidden="true"><span class="zl-ok">Reliable</span><span class="zl-some">Some</span><span class="zl-high">Highly suspicious</span></div>
+              <div class="ci-scale" aria-hidden="true"><span>0%</span><span>20%</span><span>50%</span><span>100%</span></div>
             </div>
             <p id="ci-text" class="ci-text"></p>
             <ul class="bd-facts">
-              <li><span>Flagged by Random Forest</span><b id="f-rf">0</b></li>
-              <li><span>Flagged by burst detector</span><b id="f-burst">0</b></li>
-              <li><span>Random Forest confidence for the accounts it flagged</span><b id="f-score">–</b></li>
+              <li><span>Accounts flagged for how they rate<small>Random Forest: timing, speed and how far their stars sit from everyone else's</small></span><b id="f-rf">0</b></li>
+              <li><span>Accounts flagged as part of a group<small>Burst detector: several new accounts rating it within 3 days</small></span><b id="f-burst">0</b></li>
+              <li><span>How sure the model was about those accounts<small>Average Random Forest probability for the accounts it flagged</small></span><b id="f-score">–</b></li>
             </ul>
           </div>
           <div class="bd-signals">
-            <p class="bd-label">Signals compared with typical products</p>
+            <p class="bd-label">Four warning signs, compared with genuine products</p>
+            <p id="bd-compare" class="bd-compare"></p>
+            <p class="bd-key"><i class="key-ok"></i>normal range for genuine products <i class="key-bad"></i>warning zone <i class="key-dot"></i>this product <i class="key-warn"></i>unusual <i class="key-typ"></i>typical</p>
             <ul id="signals" class="signals"></ul>
+            <p id="bd-note" class="bd-note" hidden></p>
           </div>
         </div>
       </article>
@@ -122,25 +147,32 @@
       <article class="card map-card">
         <div class="map-head">
           <div>
-            <h3>Who rated it, in 3D</h3>
-            <p class="sub">Every dot is an account, placed by how long it was active, how quickly it rated, and how far it pushed a product above its average. Drag to rotate, scroll or pinch to zoom, double-click to reset.</p>
+            <div class="sec-head"><span class="sec-n">4</span><h3>Who rated it, in 3D</h3><button class="info" type="button" aria-label="What does this show?"><span aria-hidden="true">i</span><span class="tip" role="tooltip">Every dot is one shopper account, placed by three things: how long the account was active, how many days it left between ratings, and how many stars above a product's average it usually gives. Fake-looking accounts are new, rate quickly and give unusually high stars, so they bunch together.</span></button></div>
+            <p class="sub">Each dot is one account. Light blue dots are normal shoppers; orange clouds are groups of fake-looking accounts. The big markers are the people who rated this product.</p>
           </div>
           <ul class="legend">
             <li><i class="dot sky"></i>Normal accounts</li>
-            <li><i class="dot verm"></i>Flagged accounts</li>
-            <li><i class="dot blue ring"></i>This product's raters</li>
-            <li><i class="dia yellow"></i>Its flagged raters</li>
+            <li><i class="dot verm"></i>Fake-looking accounts</li>
+            <li><i class="dot blue ring"></i>This product's normal raters</li>
+            <li><i class="dia yellow"></i>This product's flagged raters</li>
           </ul>
         </div>
         <div class="map3d" id="map3d">
-          <canvas id="map-canvas" role="img" aria-label="3D map of accounts. Flagged accounts form their own cluster."></canvas>
-          <p id="map-hint" class="map-hint">Drag to rotate</p>
+          <canvas id="map-canvas" role="img" aria-label="3D map of accounts. Fake-looking accounts form their own clusters."></canvas>
+          <div class="map-tools">
+            <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+            <button type="button" id="zoom-out" aria-label="Zoom out">&minus;</button>
+            <button type="button" id="zoom-reset" aria-label="Reset view">&#8634;</button>
+          </div>
+          <p id="map-hint" class="map-hint">Drag to turn it. Pinch or use + and &minus; to zoom.</p>
         </div>
+        <p id="map-caption" class="map-caption"></p>
       </article>
 
       <section class="picks-sec">
-        <h3>Safer similar picks</h3>
-        <p class="sub">Rated by the same people, marked Reliable, with at least 5 genuine ratings and 3.5 stars or more.</p>
+        <div class="sec-head"><span class="sec-n">5</span><h3>Safer similar picks</h3><button class="info" type="button" aria-label="What does this show?"><span aria-hidden="true">i</span><span class="tip" role="tooltip">Found by collaborative filtering on the cleaned ratings: products that the same genuine shoppers also rated. Each one is Reliable, has at least 5 genuine ratings and 3.5 stars or more. Near-copies of the product you searched are left out.</span></button></div>
+        <p class="sub">Products the same genuine shoppers also rated, all marked Reliable and well rated. The line on each card says how strong the link is.</p>
+        <p id="picks-note" class="picks-note" hidden></p>
         <div id="picks" class="picks"></div>
       </section>
     </section>
@@ -148,15 +180,17 @@
     <section id="how" class="how">
       <h2>How it works</h2>
       <ol class="steps">
-        <li class="card card-3d step"><span class="step-n">1</span><h4>Read the ratings</h4><p>814,586 real Amazon ratings for video games, plus simulated fake accounts so the right answers are known.</p></li>
-        <li class="card card-3d step"><span class="step-n">2</span><h4>Spot suspicious accounts</h4><p>Isolation Forest and Random Forest look at rating behaviour: speed, timing and how far ratings sit from everyone else's.</p></li>
-        <li class="card card-3d step"><span class="step-n">3</span><h4>Score and recommend</h4><p>Each product gets a reliability score, and similar products are suggested using only trustworthy ratings.</p></li>
+        <li class="card card-3d step"><span class="step-n">1</span><h4>Read the ratings</h4><p>814,586 real Amazon ratings for video games, plus simulated fake accounts, so we know which ratings are fake and can measure how well we catch them.</p></li>
+        <li class="card card-3d step"><span class="step-n">2</span><h4>Spot suspicious accounts</h4><p>A Random Forest learns how fake accounts rate (fast, in short bursts, far above everyone else). A second model looks for groups of new accounts rating the same product within days.</p></li>
+        <li class="card card-3d step"><span class="step-n">3</span><h4>Score and recommend</h4><p>Each product's score is the share of its ratings we can trust. Similar products are suggested from genuine ratings only.</p></li>
       </ol>
+      <h3 class="how-sub">How well it works, in plain words</h3>
       <div class="stats" id="stats"></div>
+      <h3 class="how-sub">What the verdicts mean</h3>
       <div class="scale">
-        <span class="scale-item"><span class="pill pill-reliable">Reliable</span>80 to 100</span>
-        <span class="scale-item"><span class="pill pill-some">Some suspicious activity</span>50 to 79</span>
-        <span class="scale-item"><span class="pill pill-high">Highly suspicious</span>below 50</span>
+        <span class="scale-item"><span class="pill pill-reliable"><span class="sym" aria-hidden="true">&#10003;</span>Reliable</span>score 80 to 100: few or no suspicious ratings</span>
+        <span class="scale-item"><span class="pill pill-some"><span class="sym" aria-hidden="true">!</span>Some suspicious activity</span>50 to 79: at least 1 in 5 ratings look suspicious</span>
+        <span class="scale-item"><span class="pill pill-high"><span class="sym" aria-hidden="true">&#10005;</span>Highly suspicious</span>below 50: at least half look suspicious</span>
       </div>
     </section>
   </main>

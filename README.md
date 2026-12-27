@@ -232,15 +232,15 @@ python -m src.web        # starts the site and opens http://localhost:8000
 
 On a Mac, use `python3` in place of `python`. Press Ctrl+C in the terminal to stop the site. `python -m src.web --port 8080` uses another port.
 
-What it shows:
+What it shows, top to bottom (each section is numbered and has an (i) tip that explains it):
 
-- a search box that takes a product name or a pasted Amazon link, with live matches as you type, and example products to try,
-- a 3D verdict card that tilts as you move the mouse, with an animated 3D reliability gauge,
-- 3D bars of the average rating with and without suspicious ratings, and the warning signs in plain words,
-- a detection breakdown: how sure the result is (a 95% confidence range), how many raters each model flagged, and four signals compared with a typical Reliable product,
-- a rotatable 3D map of every account (drag to turn it, scroll or pinch to zoom, double-click to reset), where flagged accounts stand apart and this product's raters are highlighted,
-- safer similar picks as 3D cards; tap one to open its full result,
-- a How it works section with the headline numbers.
+- **In short:** one plain sentence you can act on, such as "Be careful: 55 of its 61 ratings come from accounts that look fake. Its real rating is about 4.17 stars, not 4.92." It also shows how much evidence there is (low, medium or high certainty) and warns when a product has too few ratings to be sure.
+- **1. Verdict and score:** the reliability gauge out of 100 and what the score band means.
+- **2. What its real rating is:** 3D bars of the rating everyone sees and the rating from genuine accounts only, with the most common warning signs.
+- **3. How sure we are, and why:** the likely share of suspicious ratings drawn over the Reliable, Some and Highly suspicious zones; how many accounts each model flagged; and four warning signs, each shown against the normal range for genuine products of a similar size.
+- **4. Who rated it, in 3D:** a rotatable map of every account (drag to turn, pinch or + and − to zoom). Fake-looking accounts form orange clouds, and a caption says whether this product's raters sit inside them.
+- **5. Safer similar picks:** Reliable, well-rated products that the same genuine shoppers also rated, without near-copies of the product, each saying how strong the link is. Tap one to open its result.
+- **How it works:** the method in three steps and the headline results in plain words.
 
 Colours follow the colour-blind-safe Okabe-Ito palette (blue Reliable, orange Some suspicious activity, vermilion Highly suspicious), and each verdict also has its own symbol (✓, !, ✕), so colour is never the only clue. There is a light and a dark mode, and the layout works on phone widths. The 3D map is drawn with the browser's built-in canvas, with no chart library, WebGL or internet connection needed, so it shows the same in Safari, Chrome and Firefox. The site was checked in WebKit, the engine behind Safari. Only products in the dataset can be checked; a pasted link is matched by its product id and the page itself is never opened.
 
