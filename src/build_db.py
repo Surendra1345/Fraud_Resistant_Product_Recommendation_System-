@@ -12,6 +12,10 @@ The database is ``dataset/fraud_results.db`` and holds:
                          trained on the cleaned ratings)
     detection_metrics    precision, recall, F1 and ROC-AUC from notebook 04
     recommendation_metrics  results from notebook 05
+    account_map          three behaviour features per account, for the UI's
+                         3D chart (active span, gap between ratings, largest
+                         push above a product's average) and whether it was flagged
+    product_ratings      who rated what, and whether that rating was flagged
 
 Run from the project root after notebooks 01 to 05 (or ``python -m src.pipeline``):
 
@@ -122,6 +126,21 @@ def _similar_products_table() -> pd.DataFrame:
     return df
 
 
+def _account_map_table() -> pd.DataFrame:
+    features = pd.read_pickle(ld.PROCESSED_DIR / "user_features.pkl")
+    scores = pd.read_pickle(ld.PROCESSED_DIR / "user_scores.pkl")
+    cols = ["active_span_days", "median_gap_days", "max_push_dev"]
+    out = features[cols].join(scores[["p_suspicious", "flagged"]], how="inner")
+    return out.reset_index().rename(columns={"index": "user_id"})
+
+
+def _product_ratings_table() -> pd.DataFrame:
+    ratings = pd.read_pickle(ld.PROCESSED_DIR / "ratings_scored.pkl")
+    return ratings[["user_id", "parent_asin", "rating", "suspicious_rating"]].rename(
+        columns={"suspicious_rating": "suspicious"}
+    )
+
+
 def build_database(path: Path = DB_FILE) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -136,6 +155,8 @@ def build_database(path: Path = DB_FILE) -> Path:
         "detection_metrics": pd.read_csv(ld.PROCESSED_DIR / "detection_metrics.csv")
         .rename(columns={"Unnamed: 0": "test_set"}),
         "recommendation_metrics": pd.read_csv(ld.PROCESSED_DIR / "recommendation_metrics.csv"),
+        "account_map": _account_map_table(),
+        "product_ratings": _product_ratings_table(),
     }
     with sqlite3.connect(path) as conn:
         for name, df in tables.items():
@@ -146,6 +167,8 @@ def build_database(path: Path = DB_FILE) -> Path:
             CREATE INDEX idx_products_title ON products(title);
             CREATE INDEX idx_reasons_asin ON product_reasons(parent_asin);
             CREATE INDEX idx_similar_asin ON similar_products(parent_asin);
+            CREATE UNIQUE INDEX idx_account_user ON account_map(user_id);
+            CREATE INDEX idx_ratings_asin ON product_ratings(parent_asin);
             """
         )
     for name, df in tables.items():
@@ -155,6 +178,18 @@ def build_database(path: Path = DB_FILE) -> Path:
 
 
 # --------------------------------------------------------------------------- queries
+
+
+REQUIRED_TABLES = {"products", "product_reasons", "similar_products", "account_map", "product_ratings"}
+
+
+def has_all_tables(path: Path = DB_FILE) -> bool:
+    """True when the database exists and holds every table the demo and UI use."""
+    if not Path(path).exists():
+        return False
+    with sqlite3.connect(path) as conn:
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return REQUIRED_TABLES <= names
 
 
 def connect(path: Path = DB_FILE) -> sqlite3.Connection:

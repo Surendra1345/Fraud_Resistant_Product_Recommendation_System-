@@ -8,6 +8,7 @@ Classic machine learning only: Isolation Forest, Random Forest and collaborative
 
 **Results in one line:** all 50 boosted products are flagged, no genuine product is called Highly suspicious, and cleaning brings boosted products in real users' top-10 lists from 11.2 back to 4.7 per 1,000 lists (3.6 with no attack), with recommendation quality unchanged.
 
+- **Product checker (UI):** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/07_product_checker.ipynb)
 - **Try the demo:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/06_demo.ipynb)
 - **Project report:** [docs/report.md](docs/report.md)
 - **Viva notes:** [docs/viva_notes.md](docs/viva_notes.md)
@@ -45,7 +46,7 @@ Shoppers and recommendation systems both rely on star ratings, but ratings can b
 ```
 Fraud_Resistant_Product_Recommendation_System/
 ├── dataset/         # data files (not in git; see Dataset below)
-├── notebooks/       # 01_data_analysis ... 05_recommendations, 06_demo
+├── notebooks/       # 01_data_analysis ... 05_recommendations, 06_demo, 07_product_checker
 ├── src/
 │   ├── load_data.py       # load and clean the ratings
 │   ├── inject_attacks.py  # simulated fake rating profiles with labels
@@ -54,7 +55,8 @@ Fraud_Resistant_Product_Recommendation_System/
 │   ├── recommend.py       # collaborative filtering, raw vs cleaned ratings, safer picks
 │   ├── build_db.py        # SQLite database of results, product search and reports
 │   ├── pipeline.py        # download the data and rebuild every result in one command
-│   └── make_figures.py    # charts for the report
+│   ├── make_figures.py    # charts for the report
+│   └── ui.py              # product checker UI (ipywidgets + 3D Matplotlib)
 ├── docs/            # report.md, viva_notes.md, figures/
 ├── models/          # saved models (not in git)
 ├── requirements.txt
@@ -105,7 +107,8 @@ Tap a badge to open a notebook in Google Colab, then tap **Runtime > Run all**. 
 
 | Notebook | Open |
 | --- | --- |
-| **06 Demo: type a product, see if its rating is trustworthy (start here)** | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/06_demo.ipynb) |
+| **07 Product checker: search or paste a link, 3D verdict screen (start here)** | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/07_product_checker.ipynb) |
+| 06 Demo: the same checks, step by step | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/06_demo.ipynb) |
 | 05 Recommendations (needs every step before it, so it builds the most) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/05_recommendations.ipynb) |
 | 04 Random Forest and product reliability | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/04_random_forest_and_reliability.ipynb) |
 | 03 Isolation Forest | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/03_isolation_forest.ipynb) |
@@ -186,6 +189,8 @@ Every model is trained on genuine ratings only (**no attack**), on genuine plus 
 | `suspicious_users` | 2,285 | flagged users with their three reasons |
 | `product_reasons` | 32,715 | the most common warning signs among each product's flagged raters |
 | `similar_products` | 1,245,009 | up to 50 similar products per product (item kNN on cleaned ratings) |
+| `account_map` | 97,605 | three behaviour features per account, for the UI's 3D chart |
+| `product_ratings` | 838,327 | who rated what, and whether that rating was flagged |
 | `detection_metrics`, `recommendation_metrics` | 2, 12 | results from notebooks 04 and 05 |
 
 `search_products`, `product_report` and `safer_picks` in `src/build_db.py` answer the demo's questions with SQL: find a product by name, explain its verdict in plain sentences, and list Reliable similar products.
@@ -201,6 +206,17 @@ Verdict: HIGHLY SUSPICIOUS  (reliability 10 / 100)
  - Without those ratings, its average falls from 4.92 to 4.17 stars.
  - Most common warning signs among those accounts: account active for only a short time (55 accounts); ...
 ```
+
+### Product checker UI (notebook 07)
+
+An app-style screen inside Jupyter, so it also runs in Google Colab on a phone. Search a product or paste an Amazon link (dataset products only), then see:
+
+- a verdict card with a **3D ring gauge** for the reliability score,
+- **3D bars** of the average rating with and without suspicious ratings, and the warning signs in plain words,
+- a **3D map of every account** (days active, days between ratings, largest push above a product's average), where flagged accounts stand apart and the product's own raters are highlighted,
+- safer similar picks as cards, each with a button to check it next.
+
+Colours follow the colour-blind-safe Okabe-Ito palette: blue for Reliable, orange for Some suspicious activity, vermilion for Highly suspicious. The UI draws its own light panel, so it reads the same in light and dark mode. It is built with ipywidgets (Jupyter's own widgets, already in Colab) and Matplotlib's 3D toolkit.
 
 ## Limits
 

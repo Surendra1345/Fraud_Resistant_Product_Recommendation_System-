@@ -65,6 +65,10 @@ OUTPUTS = {
 
 
 def _done(step: str) -> bool:
+    if step == "database":
+        from src import build_db
+
+        return build_db.has_all_tables()  # rebuilds an older database without the UI tables
     return all(Path(p).exists() for p in OUTPUTS[step])
 
 

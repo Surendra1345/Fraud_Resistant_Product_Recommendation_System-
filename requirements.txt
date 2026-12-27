@@ -5,4 +5,5 @@ scikit-learn>=1.4  # [1.10.0]
 matplotlib>=3.8    # [3.11.2]
 seaborn>=0.13      # [0.13.2]
 notebook>=7.0      # Jupyter Notebook
+ipywidgets>=7.6    # [8.1.9] Jupyter widgets for the product checker UI (built into Colab)
 # SQLite comes built into Python (sqlite3), so it needs no install.
