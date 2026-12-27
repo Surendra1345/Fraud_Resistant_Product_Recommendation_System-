@@ -51,6 +51,7 @@ OUTPUTS = {
     "isolation": [MODELS_DIR / "isolation_forest.pkl"],
     "detection": [
         MODELS_DIR / "random_forest.pkl",
+        MODELS_DIR / "campaign_model.pkl",
         ld.PROCESSED_DIR / "user_scores.pkl",
         ld.PROCESSED_DIR / "product_reliability.pkl",
         ld.PROCESSED_DIR / "ratings_scored.pkl",
@@ -69,6 +70,9 @@ def _done(step: str) -> bool:
         # The full review file is needed unless its small extract was already made
         reviews_ok = ld.REVIEW_SIGNALS_FILE.exists() or ld.REVIEWS_FILE.exists()
         return reviews_ok and all(Path(p).exists() for p in OUTPUTS["raw"])
+    if step == "features" and all(Path(p).exists() for p in OUTPUTS[step]):
+        # older feature files lack the co_burst column used by the campaign detector
+        return "co_burst" in pd.read_pickle(ld.PROCESSED_DIR / "user_features.pkl").columns
     if step == "database":
         from src import build_db
 
@@ -150,38 +154,32 @@ def step_detection() -> None:
     rf, _ = dt.tune_random_forest(X_train, y_train)
     oof = dt.out_of_fold_probs(rf, X_train, y_train)
     threshold = dt.choose_threshold(y_train, oof, min_precision=0.9)
+    campaign = dt.fit_campaign_model(splits.train)
 
     results = {}
     for name, df in {"seen attacks": splits.test_seen, "unseen attacks": splits.test_unseen}.items():
         p = rf.predict_proba(df[dt.RF_FEATURES])[:, 1]
-        results[name] = dt.evaluate(df["is_fake"], p >= threshold, p)
+        final = dt.combined_flags(p, threshold, dt.campaign_flags(campaign, df))
+        results[name] = dt.evaluate(df["is_fake"], final, p)
+        results[name + " (Random Forest only)"] = dt.evaluate(df["is_fake"], p >= threshold, p)
 
-    importance = dt.feature_importance(rf)
     all_users = pd.concat(
         [splits.train, splits.test_seen, splits.test_unseen[splits.test_unseen["is_fake"]]]
     )
     all_users = all_users[~all_users.index.duplicated()]
-    p = pd.Series(rf.predict_proba(all_users[dt.RF_FEATURES])[:, 1], index=all_users.index)
-    p.loc[splits.train.index] = oof
-    user_scores = all_users[["is_fake", "attack_type", "split"]].assign(p_suspicious=p)
-    user_scores["flagged"] = user_scores["p_suspicious"] >= threshold
-
-    directions = dt.reason_directions(splits.train)
-    genuine_ref = splits.train[~splits.train["is_fake"]]
-    flagged = all_users.loc[user_scores.index[user_scores["flagged"]]]
-    user_scores.loc[flagged.index, "reasons"] = dt.explain_users(
-        flagged, genuine_ref, importance, directions
-    )
+    user_scores = dt.score_users(all_users, rf, threshold, campaign, splits.train, oof)
 
     ratings = pd.read_pickle(ld.PROCESSED_DIR / "ratings_with_attacks.pkl")
     ratings = ratings.join(user_scores[["p_suspicious"]], on="user_id")
-    ratings["suspicious_rating"] = ratings["p_suspicious"] >= threshold
-    products = dt.product_reliability(ratings, user_scores, threshold)
+    ratings["suspicious_rating"] = ratings["user_id"].map(user_scores["flagged"]).fillna(False).astype(bool)
+    products = dt.product_reliability(ratings, user_scores)
     labels = pd.read_csv(ld.PROCESSED_DIR / "user_labels.csv")
     products["attacked"] = products.index.isin(set(labels.loc[labels["is_fake"], "target_asin"]))
 
     with open(MODELS_DIR / "random_forest.pkl", "wb") as f:
         pickle.dump({"model": rf, "threshold": threshold, "features": dt.RF_FEATURES}, f)
+    with open(MODELS_DIR / "campaign_model.pkl", "wb") as f:
+        pickle.dump(campaign, f)
     user_scores.to_pickle(ld.PROCESSED_DIR / "user_scores.pkl")
     products.to_pickle(ld.PROCESSED_DIR / "product_reliability.pkl")
     ratings.to_pickle(ld.PROCESSED_DIR / "ratings_scored.pkl")
@@ -224,10 +222,12 @@ def ensure(upto: str = "database") -> None:
         raise ValueError(f"upto must be one of {STEPS}")
     ld.PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(exist_ok=True)
+    rebuilt = False  # once a step runs, every later step runs too, so results stay consistent
     for step in STEPS[: STEPS.index(upto) + 1]:
-        if _done(step):
+        if not rebuilt and _done(step):
             print(f"{step:10s} already done")
             continue
+        rebuilt = True
         start = time.time()
         print(f"{step:10s} running ...", flush=True)
         RUNNERS[step]()

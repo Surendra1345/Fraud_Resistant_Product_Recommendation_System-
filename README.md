@@ -6,7 +6,7 @@ Classic machine learning only: Isolation Forest, Random Forest and collaborative
 
 > The system flags **suspicious patterns, not proven fraud**. Detection accuracy is measured on simulated attacks injected into real data.
 
-**Results in one line:** all 50 boosted products are flagged, no genuine product is called Highly suspicious, and cleaning brings boosted products in real users' top-10 lists from 11.2 back to 4.7 per 1,000 lists (3.6 with no attack), with recommendation quality unchanged.
+**Results in one line:** 97% of fake accounts from attack types the models never saw are caught (F1 0.96), all 50 boosted products are flagged while only 7 of 25,562 genuine products get a warning, and cleaning brings boosted products in real users' top-10 lists from 11.2 back to 3.8 per 1,000 lists (3.6 with no attack), with recommendation quality unchanged.
 
 - **Website (TrustLens):** run `python -m src.web` and open http://localhost:8000 (see [Website](#website-trustlens))
 - **Product checker (UI):** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/07_product_checker.ipynb)
@@ -152,31 +152,40 @@ Test sets hold 30% of genuine users the models never trained on. "Seen" adds ran
 | Isolation Forest (no labels) | unseen | 0.07 | 0.02 | 0.03 | 0.85 |
 | Random Forest + IF score | seen | 0.88 | 0.99 | 0.93 | 1.00 |
 | Random Forest + IF score | unseen | 0.93 | 0.50 | 0.65 | 0.87 |
+| **Final: Random Forest + campaign detector** | seen | 0.83 | 0.99 | 0.90 | 1.00 |
+| **Final: Random Forest + campaign detector** | unseen | 0.94 | 0.97 | **0.96** | 0.87 |
 
 - Isolation Forest ranks users reasonably (ROC-AUC 0.85) but its top flags are mostly unusual genuine shoppers, so on its own it is not precise.
-- Random Forest catches 99% of seen attacks and 95% of unseen bandwagon attacks, but only 5% of burst profiles: each burst profile looks like a genuine one-session shopper. Bursts show up at the product level instead.
-- Adding the Isolation Forest score does not change Random Forest's F1 here; both versions are reported in notebook 04.
-- The most important features are timing (active span, gaps between ratings, ratings per day) and deviation from product averages (WDMA, RDMA).
+- Random Forest alone catches 99% of seen attacks and 95% of unseen bandwagon attacks, but only 5% of burst profiles: each burst account looks like a genuine one-session shopper.
+- The **campaign detector** looks at the group instead: `co_burst` counts the largest group of short-lived accounts (active for under a week) that rated the same product within 3 days as this account. An Isolation Forest trained only on genuine users learns normal group timing, with a threshold that flags at most 0.1% of genuine training users. It never saw a burst attack, yet it lifts burst recall to almost 100% and unseen-attack F1 from 0.65 to 0.96. The cost is a little precision on seen attacks (0.88 to 0.83).
+- The most important Random Forest features are timing (active span, gaps between ratings, ratings per day) and deviation from product averages (WDMA, RDMA).
 
 ![Recall by attack type](docs/figures/recall_by_attack.png)
 
 ### Product reliability
 
-All 50 attacked products are flagged: 39 as Highly suspicious and 11 as Some suspicious activity. No genuine product is Highly suspicious; 804 of 25,562 (3.1%) get Some suspicious activity.
+A product's suspicious share gets a 95% confidence interval (Wilson), and reliability = 100 × (1 − its lower end), so small products are not flagged on thin evidence.
+
+| | Reliable | Some suspicious activity | Highly suspicious |
+| --- | --- | --- | --- |
+| 50 boosted products | 0 | 4 | 46 |
+| 25,562 genuine products | 25,555 | 7 | 0 |
+
+Before this change, 804 genuine products (3.1%) got "Some suspicious activity", mostly small products with 2 flagged ratings out of about 8.
 
 ### Recommendations with and without the suspicious ratings
 
-Every model is trained on genuine ratings only (**no attack**), on genuine plus fake ratings (**attacked**), and on the attacked data minus every rating the detector flagged (**cleaned**). 20,000 genuine users each hide their latest 4 or 5 star rating. Cleaning removes 74% of fake ratings and 0.11% of genuine ones.
+Every model is trained on genuine ratings only (**no attack**), on genuine plus fake ratings (**attacked**), and on the attacked data minus every rating the detector flagged (**cleaned**). 20,000 genuine users each hide their latest 4 or 5 star rating. Cleaning removes 98% of fake ratings and 0.3% of genuine ones.
 
 | Model | NDCG@10 no attack / attacked / cleaned | Boosted products in top 10, per 1,000 lists | Top 10 unchanged vs no attack, attacked / cleaned |
 | --- | --- | --- | --- |
-| User-based kNN (k=50) | 0.040 / 0.041 / 0.040 | 3.6 / 11.2 / 4.7 | 96.8% / 97.4% |
-| Item-based kNN (k=50) | 0.038 / 0.039 / 0.038 | 18.2 / 0.2 / 7.8 | 89.2% / 95.1% |
-| TruncatedSVD (50 factors) | 0.023 / 0.023 / 0.023 | 0 / 0 / 0 | 88.9% / 96.7% |
+| User-based kNN (k=50) | 0.040 / 0.041 / 0.040 | 3.6 / 11.2 / 3.8 | 96.8% / 97.3% |
+| Item-based kNN (k=50) | 0.038 / 0.039 / 0.038 | 18.2 / 0.2 / 14.2 | 89.2% / 97.7% |
+| TruncatedSVD (50 factors) | 0.023 / 0.023 / 0.023 | 0 / 0 / 0 | 88.9% / 95.4% |
 | Most popular | 0.015 / 0.015 / 0.015 | 0 / 0 / 0 | 100% / 100% |
 
-- **User-based kNN**, the model shilling attacks are designed to fool, shows boosted products three times as often after the attack. Cleaning brings that back close to the no-attack level.
-- **Item-based kNN** and **TruncatedSVD** are hurt differently: the attack changes about one in nine of their recommendations. Cleaning restores most of them.
+- **User-based kNN**, the model shilling attacks are designed to fool, shows boosted products three times as often after the attack. Cleaning brings that back to almost exactly the no-attack level.
+- **Item-based kNN** and **TruncatedSVD** are hurt differently: the attack changes about one in nine of their recommendations. Cleaning restores most of them (97.7% and 95.4% of each top 10 match the no-attack lists).
 - Recommendation quality (NDCG@10) stays the same after cleaning.
 ![Boosted products in top-10 lists](docs/figures/boosted_exposure.png)
 
@@ -189,23 +198,25 @@ Every model is trained on genuine ratings only (**no attack**), on genuine plus 
 | Table | Rows | What it holds |
 | --- | --- | --- |
 | `products` | 25,612 | name, reliability score, verdict, average rating before and after cleaning |
-| `suspicious_users` | 2,285 | flagged users with their three reasons |
-| `product_reasons` | 32,715 | the most common warning signs among each product's flagged raters |
-| `similar_products` | 1,245,009 | up to 50 similar products per product (item kNN on cleaned ratings) |
+| `suspicious_users` | 3,059 | flagged users with their three reasons |
+| `product_reasons` | 41,856 | the most common warning signs among each product's flagged raters |
+| `similar_products` | 1,240,575 | up to 50 similar products per product (item kNN on cleaned ratings) |
+| `product_signals`, `typical_signals` | 25,612, 4 | per-product signals for the website's detection breakdown, and their typical values |
 | `account_map` | 97,605 | three behaviour features per account, for the UI's 3D chart |
 | `product_ratings` | 838,327 | who rated what, and whether that rating was flagged |
-| `detection_metrics`, `recommendation_metrics` | 2, 12 | results from notebooks 04 and 05 |
+| `detection_metrics`, `recommendation_metrics` | 4, 12 | results from notebooks 04 and 05 |
 
 `search_products`, `product_report` and `safer_picks` in `src/build_db.py` answer the demo's questions with SQL: find a product by name, explain its verdict in plain sentences, and list Reliable similar products.
 
 ### Demo (notebook 06)
 
-Type a product name, or paste an Amazon link to a product in the dataset, and the demo shows its verdict and reliability score, why (share of ratings from flagged accounts, the average with and without them, the most common warning signs), and up to 5 safer similar products. Example output for the most boosted product:
+Type a product name, or paste an Amazon link to a product in the dataset, and the demo shows its verdict and reliability score, why (share of ratings from flagged accounts, the average with and without them, the most common warning signs), and up to 5 safer similar products. Example output for a boosted product:
 
 ```
 Havit RGB Mechanical Gaming Keyboard Blue Switch LED Backlit Wired Keyboards 104 Keys with...
-Verdict: HIGHLY SUSPICIOUS  (reliability 10 / 100)
+Verdict: HIGHLY SUSPICIOUS  (reliability 20 / 100)
  - 55 of its 61 ratings (90%) come from accounts flagged as suspicious.
+ - With 95% confidence, between 80% and 95% of its ratings are suspicious; the score uses the lower end.
  - Without those ratings, its average falls from 4.92 to 4.17 stars.
  - Most common warning signs among those accounts: account active for only a short time (55 accounts); ...
 ```
@@ -226,11 +237,12 @@ What it shows:
 - a search box that takes a product name or a pasted Amazon link, with live matches as you type, and example products to try,
 - a 3D verdict card that tilts as you move the mouse, with an animated 3D reliability gauge,
 - 3D bars of the average rating with and without suspicious ratings, and the warning signs in plain words,
-- a rotatable 3D map of every account (drag to turn it, scroll or pinch to zoom), where flagged accounts stand apart and this product's raters are highlighted,
-- safer similar picks as 3D cards; tap one to check it next,
+- a detection breakdown: how sure the result is (a 95% confidence range), how many raters each model flagged, and four signals compared with a typical Reliable product,
+- a rotatable 3D map of every account (drag to turn it, scroll or pinch to zoom, double-click to reset), where flagged accounts stand apart and this product's raters are highlighted,
+- safer similar picks as 3D cards; tap one to open its full result,
 - a How it works section with the headline numbers.
 
-Colours follow the colour-blind-safe Okabe-Ito palette (blue Reliable, orange Some suspicious activity, vermilion Highly suspicious), and each verdict also has its own symbol (✓, !, ✕), so colour is never the only clue. There is a light and a dark mode, and the layout works on phone widths. The 3D chart library (Plotly) is bundled in `src/web_static/vendor/`, so the site works without an internet connection. Only products in the dataset can be checked; a pasted link is matched by its product id and the page itself is never opened.
+Colours follow the colour-blind-safe Okabe-Ito palette (blue Reliable, orange Some suspicious activity, vermilion Highly suspicious), and each verdict also has its own symbol (✓, !, ✕), so colour is never the only clue. There is a light and a dark mode, and the layout works on phone widths. The 3D map is drawn with the browser's built-in canvas, with no chart library, WebGL or internet connection needed, so it shows the same in Safari, Chrome and Firefox. The site was checked in WebKit, the engine behind Safari. Only products in the dataset can be checked; a pasted link is matched by its product id and the page itself is never opened.
 
 ### Product checker UI (notebook 07)
 

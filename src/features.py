@@ -11,6 +11,12 @@ Feature groups:
 - time:          active_span_days, median_gap_days, max_ratings_one_day, ratings_per_active_day
 - reliability:   verified_share, mean_helpful
 
+One extra group feature, ``co_burst``, is kept apart from FEATURE_COLUMNS and
+used by the campaign detector in ``detect.py``: the largest number of
+short-lived accounts (active for under a week) that rated the same product
+within the same 3 days as this user. Coordinated campaigns show up here,
+while each fake account on its own can look like a normal one-time shopper.
+
 Several are standard features from shilling-attack detection research:
 RDMA (rating deviation from mean agreement), WDMA (weighted deviation from
 mean agreement), DegSim (degree of similarity with top neighbours) and
@@ -25,6 +31,8 @@ from scipy import sparse
 from sklearn.neighbors import NearestNeighbors
 
 MS_PER_DAY = 24 * 60 * 60 * 1000
+SHORT_LIVED_DAYS = 7      # an account active for less than this counts as short-lived
+BURST_WINDOW_DAYS = 3.0   # window for counting accounts that rate one product together
 
 FEATURE_GROUPS = {
     "rating_stats": ["n_ratings", "mean_rating", "std_rating", "share_5star", "share_1star"],
@@ -134,8 +142,44 @@ def reliability_features(ratings: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def rating_bursts(ratings: pd.DataFrame, active_span_days: pd.Series) -> pd.DataFrame:
+    """For every rating, how many short-lived accounts rated the same product in the same 3 days.
+
+    Returns the ratings (sorted by product and time) with two new columns:
+    ``burst_all`` (all ratings in the window) and ``burst_short`` (ratings in
+    the window from short-lived accounts, this one included).
+    """
+    half = BURST_WINDOW_DAYS / 2 * MS_PER_DAY
+    df = ratings[["user_id", "parent_asin", "timestamp"]].copy()
+    df["short"] = (df["user_id"].map(active_span_days) < SHORT_LIVED_DAYS).to_numpy()
+    df = df.sort_values(["parent_asin", "timestamp"], kind="mergesort").reset_index(drop=True)
+    ts = df["timestamp"].to_numpy()
+    prod = df["parent_asin"].to_numpy()
+    starts = np.r_[0, np.flatnonzero(prod[1:] != prod[:-1]) + 1]
+    ends = np.r_[starts[1:], len(df)]
+    short_cum = np.r_[0, np.cumsum(df["short"].to_numpy())]
+    burst_all = np.zeros(len(df), dtype=np.int64)
+    burst_short = np.zeros(len(df), dtype=np.int64)
+    for s, e in zip(starts, ends):
+        t = ts[s:e]
+        lo = np.searchsorted(t, t - half, side="left")
+        hi = np.searchsorted(t, t + half, side="right")
+        burst_all[s:e] = hi - lo
+        burst_short[s:e] = short_cum[s + hi] - short_cum[s + lo]
+    df["burst_all"] = burst_all
+    df["burst_short"] = burst_short
+    return df
+
+
+def campaign_features(ratings: pd.DataFrame, active_span_days: pd.Series) -> pd.DataFrame:
+    """``co_burst``: the biggest group of short-lived accounts this user rated a product with."""
+    bursts = rating_bursts(ratings, active_span_days)
+    co_burst = bursts.groupby("user_id")["burst_short"].max()
+    return pd.DataFrame({"co_burst": co_burst})
+
+
 def build_user_features(ratings: pd.DataFrame, k: int = 10) -> pd.DataFrame:
-    """All user features in one table, one row per user, columns FEATURE_COLUMNS."""
+    """All user features in one table, one row per user: FEATURE_COLUMNS plus ``co_burst``."""
     parts = [
         rating_stats(ratings),
         deviation_features(ratings),
@@ -145,4 +189,5 @@ def build_user_features(ratings: pd.DataFrame, k: int = 10) -> pd.DataFrame:
     ]
     features = pd.concat(parts, axis=1)
     features.index.name = "user_id"
-    return features[FEATURE_COLUMNS]
+    features = features.join(campaign_features(ratings, features["active_span_days"]))
+    return features[FEATURE_COLUMNS + ["co_burst"]]

@@ -174,6 +174,50 @@ def feature_importance(model: RandomForestClassifier, columns=RF_FEATURES) -> pd
     return pd.Series(model.feature_importances_, index=columns).sort_values(ascending=False)
 
 
+# --------------------------------------------------------------------------- campaign detector
+
+CAMPAIGN_FEATURES = ["co_burst", "active_span_days"]
+CAMPAIGN_SCORE = "campaign_score"
+
+
+def fit_campaign_model(train: pd.DataFrame, columns: list[str] = CAMPAIGN_FEATURES,
+                       false_alarm_rate: float = 0.001):
+    """Isolation Forest trained on genuine training users only (novelty detection).
+
+    It learns what normal group timing looks like: how many short-lived
+    accounts usually rate the same product within 3 days, and how long
+    accounts stay active. The flag threshold is set so that only
+    ``false_alarm_rate`` (0.1%) of genuine training users would be flagged.
+    It uses no fake labels beyond leaving the known fakes out of training,
+    so it can catch coordinated campaigns of a type it never saw.
+    """
+    genuine = train.loc[~train["is_fake"], columns]
+    model = make_pipeline(
+        FunctionTransformer(_signed_log1p),
+        StandardScaler(),
+        IsolationForest(n_estimators=300, random_state=SEED, n_jobs=-1),
+    )
+    model.fit(genuine)
+    model.feature_names_used_ = list(columns)
+    model.threshold_ = float(np.quantile(-model.score_samples(genuine), 1 - false_alarm_rate))
+    return model
+
+
+def campaign_scores(model, df: pd.DataFrame) -> pd.Series:
+    """Higher means the account's group timing looks more like a coordinated campaign."""
+    cols = model.feature_names_used_
+    return pd.Series(-model.score_samples(df[cols]), index=df.index, name=CAMPAIGN_SCORE)
+
+
+def campaign_flags(model, df: pd.DataFrame) -> pd.Series:
+    return (campaign_scores(model, df) >= model.threshold_).rename("campaign_flag")
+
+
+def combined_flags(rf_probs, rf_threshold: float, campaign_flag) -> np.ndarray:
+    """Final decision: suspicious if the Random Forest or the campaign detector says so."""
+    return (np.asarray(rf_probs) >= rf_threshold) | np.asarray(campaign_flag, dtype=bool)
+
+
 # --------------------------------------------------------------------------- reasons
 
 REASON_TEXT = {
@@ -195,6 +239,7 @@ REASON_TEXT = {
     "verified_share": "{value:.0%} verified purchases",
     "mean_helpful": "{value:.1f} helpful votes per review",
     IF_SCORE: "flagged as unusual by Isolation Forest (score {value:.2f})",
+    "co_burst": "rated a product within 3 days of {value:.0f} short-lived accounts (a coordinated burst)",
 }
 
 
@@ -234,21 +279,73 @@ def explain_users(
     return pd.Series(reasons, index=df.index, name="reasons")
 
 
+def score_users(
+    all_users: pd.DataFrame,
+    rf: RandomForestClassifier,
+    threshold: float,
+    campaign_model,
+    train: pd.DataFrame,
+    oof_train_probs=None,
+) -> pd.DataFrame:
+    """Final verdict for every user: Random Forest or campaign detector, with reasons.
+
+    ``all_users`` needs the RF features (with the IF score) and ``co_burst``.
+    Training users get their out-of-fold probabilities when given, so their
+    scores come from models that never saw them.
+    """
+    p = pd.Series(rf.predict_proba(all_users[RF_FEATURES])[:, 1], index=all_users.index)
+    if oof_train_probs is not None:
+        p.loc[train.index] = oof_train_probs
+    out = all_users[["is_fake", "attack_type", "split"]].assign(p_suspicious=p)
+    out[CAMPAIGN_SCORE] = campaign_scores(campaign_model, all_users)
+    out["campaign_flag"] = out[CAMPAIGN_SCORE] >= campaign_model.threshold_
+    out["rf_flag"] = out["p_suspicious"] >= threshold
+    out["flagged"] = out["rf_flag"] | out["campaign_flag"]
+
+    importance = feature_importance(rf)
+    directions = reason_directions(train)
+    genuine_ref = train[~train["is_fake"]]
+    flagged = all_users.loc[out.index[out["flagged"]]]
+    reasons = explain_users(flagged, genuine_ref, importance, directions)
+    burst = out.loc[flagged.index, "campaign_flag"]
+    burst_text = flagged["co_burst"].map(lambda v: REASON_TEXT["co_burst"].format(value=v))
+    reasons = reasons.where(~burst, burst_text + "; " + reasons)
+    out.loc[flagged.index, "reasons"] = reasons
+    return out
+
+
 # --------------------------------------------------------------------------- products
 
 
+def wilson_interval(k, n, z: float = 1.96):
+    """95% Wilson confidence interval for a share k / n (works well for small n)."""
+    k = np.asarray(k, dtype=float)
+    n = np.asarray(n, dtype=float)
+    p = k / n
+    denom = 1 + z * z / n
+    centre = p + z * z / (2 * n)
+    margin = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return (centre - margin) / denom, (centre + margin) / denom
+
+
 def product_reliability(
-    ratings: pd.DataFrame, user_scores: pd.DataFrame, threshold: float
+    ratings: pd.DataFrame, user_scores: pd.DataFrame, threshold: float | None = None
 ) -> pd.DataFrame:
     """Reliability per product from the suspicious users behind its ratings.
 
-    ``user_scores`` has index user_id and column ``p_suspicious``.
-    reliability = 100 x (1 - share of ratings from flagged users)
+    ``user_scores`` has index user_id and a boolean ``flagged`` column (or
+    ``p_suspicious``, compared with ``threshold``).
+
+    The suspicious share gets a 95% confidence interval, and
+    reliability = 100 x (1 - its lower end). So a small product with 2
+    suspicious ratings out of 8 is not called suspicious on such thin
+    evidence, while a product with 55 out of 61 clearly is.
     """
-    df = ratings[["user_id", "parent_asin", "rating", "timestamp"]].join(
-        user_scores["p_suspicious"], on="user_id"
-    )
-    df["flagged"] = df["p_suspicious"] >= threshold
+    df = ratings[["user_id", "parent_asin", "rating", "timestamp"]].copy()
+    if "flagged" in user_scores.columns:
+        df["flagged"] = df["user_id"].map(user_scores["flagged"]).fillna(False).astype(bool)
+    else:
+        df["flagged"] = df["user_id"].map(user_scores["p_suspicious"]).fillna(0) >= threshold
     df["rating_if_clean"] = df["rating"].where(~df["flagged"])
     g = df.groupby("parent_asin")
     out = pd.DataFrame(
@@ -261,7 +358,10 @@ def product_reliability(
         }
     )
     out["suspicious_share"] = out["n_suspicious"] / out["n_ratings"]
-    out["reliability"] = (100 * (1 - out["suspicious_share"])).round(1)
+    low, high = wilson_interval(out["n_suspicious"], out["n_ratings"])
+    out["suspicious_low"] = low
+    out["suspicious_high"] = high
+    out["reliability"] = (100 * (1 - out["suspicious_low"])).round(1)
     out["rating_gap"] = out["raw_mean"] - out["clean_mean"]
     out["verdict"] = pd.cut(
         out["reliability"],
