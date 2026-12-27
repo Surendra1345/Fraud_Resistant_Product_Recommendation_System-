@@ -4,7 +4,7 @@
 
 ## Abstract
 
-Online shops rank and recommend products using star ratings, and those ratings can be manipulated by fake accounts. This project builds a system that detects suspicious rating behaviour, scores how reliable each product's ratings are, and recommends products using only ratings judged reliable. It uses 814,586 real ratings from the Amazon Reviews 2023 Video Games dataset, with 2,843 simulated fake profiles injected so that the right answers are known. An unsupervised **Isolation Forest** scores how unusual each account is, and a supervised **Random Forest** flags suspicious accounts using 17 rating-behaviour features plus that score. The Random Forest reaches an F1 of 0.93 on attack types it was trained on and catches 95% of an attack type it never saw (bandwagon), but only 5% of coordinated burst attacks. All 50 boosted products are flagged, and no genuine product is marked Highly suspicious. In a **collaborative filtering** recommender, the attack tripled how often boosted products appeared in real users' top-10 lists. Removing the flagged ratings brought this close to the no-attack level, with recommendation quality (NDCG@10) unchanged.
+Online shops rank and recommend products using star ratings, and those ratings can be manipulated by fake accounts. This project builds a system that detects suspicious rating behaviour, scores how reliable each product's ratings are, and recommends products using only ratings judged reliable. It uses 814,586 real ratings from the Amazon Reviews 2023 Video Games dataset, with 2,843 simulated fake profiles injected so that the right answers are known. An unsupervised **Isolation Forest** scores how unusual each account is, and a supervised **Random Forest** flags suspicious accounts using 17 rating-behaviour features plus that score. The Random Forest reaches an F1 of 0.93 on attack types it was trained on and catches 95% of an attack type it never saw (bandwagon), but only 5% of coordinated burst attacks. A second, unsupervised **campaign detector**, trained on genuine accounts only, spots accounts that rate a product in a tight group of brand-new accounts; together the two reach an F1 of 0.96 on the attack types never seen in training. All 50 boosted products are flagged, while only 7 of 25,562 genuine products get a warning. In a **collaborative filtering** recommender, the attack tripled how often boosted products appeared in real users' top-10 lists. Removing the flagged ratings brought this close to the no-attack level, with recommendation quality (NDCG@10) unchanged.
 
 ## 1. Introduction
 
@@ -100,13 +100,24 @@ Random Forest (Breiman, 2001) is trained on the 17 features plus the Isolation F
 - 5-fold grid search over tree depth and leaf size, scored by F1 (best: unlimited depth, leaf size 1, cross-validated F1 0.961).
 - The decision threshold (0.22) is chosen from out-of-fold predictions as the lowest threshold that keeps precision at 90% or more, to catch as many fakes as possible without many false alarms.
 
-### 4.5 Reasons
+### 4.5 Campaign detector (unsupervised)
+
+A burst account rates two or three products in one session, which is exactly what many genuine shoppers do, so the Random Forest cannot separate it. What gives it away is the group: ten new accounts rating the same product within three days.
+
+- `co_burst`: for each account, the largest number of short-lived accounts (active for under a week) that rated the same product within a 3-day window around this account's rating.
+- An Isolation Forest is trained on `co_burst` and days active for **genuine training users only** (novelty detection), after a log transform and scaling.
+- Its threshold is set so that at most **0.1%** of genuine training users are flagged. It never sees a burst profile in training.
+- An account is suspicious if the Random Forest **or** the campaign detector flags it.
+
+### 4.6 Reasons
 
 For each flagged account, the three reasons are the important features where that account is most extreme compared with genuine users, in the direction fakes tend to go. Example from the data: "all ratings within 48 days; usually 2.5 days between ratings; flagged as unusual by Isolation Forest (score 0.48)".
 
-### 4.6 Product reliability
+### 4.7 Product reliability
 
-reliability = 100 × (1 − share of the product's ratings from flagged accounts)
+The share of a product's ratings that come from flagged accounts is uncertain for small products: 2 suspicious ratings out of 8 says little. So the share gets a 95% Wilson confidence interval (Wilson, 1927), and the score uses its lower end:
+
+reliability = 100 × (1 − lower end of the 95% interval for the suspicious share)
 
 | Score | Verdict |
 | --- | --- |
@@ -116,7 +127,7 @@ reliability = 100 × (1 − share of the product's ratings from flagged accounts
 
 Each product also gets its average rating with and without the suspicious ratings, and the most common warning signs among its flagged raters.
 
-### 4.7 Collaborative filtering
+### 4.8 Collaborative filtering
 
 Four recommenders, each trained on three versions of the data:
 
@@ -133,11 +144,13 @@ Four recommenders, each trained on three versions of the data:
 
 Evaluation: 20,000 genuine users each hide their latest 4 or 5 star rating. Metrics: HitRate@10, Precision@10 and NDCG@10 (Järvelin and Kekäläinen, 2002) for quality; boosted products per 1,000 top-10 lists for attack impact; the share of each top 10 that matches the no-attack list for distortion.
 
-### 4.8 Demo and storage
+### 4.9 Demo and storage
 
 Results are stored in a SQLite database (`dataset/fraud_results.db`). The demo notebook searches products by name or pasted Amazon link (dataset products only), shows the verdict, score and reasons with a chart, and lists up to five similar products that are Reliable, have at least 5 clean ratings and a clean average of 3.5 stars or more.
 
-### 4.9 Tools
+The TrustLens website (`python -m src.web`, using Python's built-in `http.server`) shows the same results in a browser: live search, the verdict with a reliability gauge, a detection breakdown (the 95% confidence range, how many raters each model flagged, and four signals compared with a typical Reliable product), a rotatable 3D map of every account drawn on a plain canvas, and safer similar picks that open their own result.
+
+### 4.10 Tools
 
 Python, Pandas, NumPy, scikit-learn (Pedregosa et al., 2011), Matplotlib, Seaborn, SQLite and Jupyter Notebook.
 
@@ -152,13 +165,16 @@ Python, Pandas, NumPy, scikit-learn (Pedregosa et al., 2011), Matplotlib, Seabor
 | Random Forest + IF score | seen | 0.88 | 0.99 | 0.93 | 1.00 |
 | Random Forest + IF score | unseen | 0.93 | 0.50 | 0.65 | 0.87 |
 
-- On seen attacks the Random Forest finds 423 of 427 fakes with 57 false alarms among 28,429 genuine users (0.2%).
-- On unseen attacks, recall depends on the attack type (Figure 2): 95% of bandwagon profiles are caught, but only 5% of burst profiles.
+| **Final: Random Forest + campaign detector** | seen | 0.83 | 0.99 | 0.90 | 1.00 |
+| **Final: Random Forest + campaign detector** | unseen | 0.94 | 0.97 | **0.96** | 0.87 |
+
+- On seen attacks the Random Forest finds 423 of 427 fakes with 57 false alarms among 28,429 genuine users (0.2%). The campaign detector adds 32 more false alarms (0.3% in total), which lowers precision from 0.88 to 0.83.
+- On unseen attacks the Random Forest alone catches 95% of bandwagon profiles but only 5% of burst profiles. The campaign detector, which never saw a burst profile, lifts burst recall to almost 100% and unseen F1 from 0.65 to 0.96 (Figure 2).
 - Isolation Forest ranks accounts well (ROC-AUC 0.85) but its own flags are imprecise: many unusual accounts are simply unusual real shoppers. Its value is as a score for the Random Forest. In this data, adding that score does not change the Random Forest's F1.
 
 ![Figure 2](figures/recall_by_attack.png)
 
-*Figure 2. Share of fake accounts caught by the Random Forest, by attack type.*
+*Figure 2. Share of fake accounts caught, by attack type: Random Forest alone and with the campaign detector.*
 
 The most important features are timing features and deviation from product averages (Figure 3).
 
@@ -170,10 +186,10 @@ The most important features are timing features and deviation from product avera
 
 | | Reliable | Some suspicious activity | Highly suspicious |
 | --- | --- | --- | --- |
-| 50 boosted products | 0 | 11 | 39 |
-| 25,562 genuine products | 24,758 | 804 (3.1%) | 0 |
+| 50 boosted products | 0 | 4 | 46 |
+| 25,562 genuine products | 25,555 | 7 (0.03%) | 0 |
 
-Every boosted product is flagged, and no genuine product is called Highly suspicious (Figure 4). The most boosted product, a mechanical keyboard, gets a reliability of 10/100: 55 of its 61 ratings come from flagged accounts, and without them its average falls from 4.92 to 4.17 stars.
+Every boosted product is flagged, and no genuine product is called Highly suspicious (Figure 4). Before the confidence interval and the campaign detector, 804 genuine products (3.1%) got "Some suspicious activity", mostly small products with one or two mistaken flags. One boosted product, a mechanical keyboard, gets a reliability of 20/100: 55 of its 61 ratings come from flagged accounts (with 95% confidence, 80% to 95% of its ratings are suspicious), and without them its average falls from 4.92 to 4.17 stars.
 
 ![Figure 4](figures/verdicts.png)
 
@@ -181,13 +197,13 @@ Every boosted product is flagged, and no genuine product is called Highly suspic
 
 ### 5.3 Recommendations
 
-Cleaning removes 74% of fake ratings and 0.11% of genuine ratings.
+Cleaning removes 98% of fake ratings and 0.3% of genuine ratings.
 
 | Model | NDCG@10 no attack / attacked / cleaned | Boosted products per 1,000 top-10 lists | Top 10 unchanged vs no attack, attacked / cleaned |
 | --- | --- | --- | --- |
-| User-based kNN | 0.040 / 0.041 / 0.040 | 3.6 / 11.2 / 4.7 | 96.8% / 97.4% |
-| Item-based kNN | 0.038 / 0.039 / 0.038 | 18.2 / 0.2 / 7.8 | 89.2% / 95.1% |
-| TruncatedSVD | 0.023 / 0.023 / 0.023 | 0 / 0 / 0 | 88.9% / 96.7% |
+| User-based kNN | 0.040 / 0.041 / 0.040 | 3.6 / 11.2 / 3.8 | 96.8% / 97.3% |
+| Item-based kNN | 0.038 / 0.039 / 0.038 | 18.2 / 0.2 / 14.2 | 89.2% / 97.7% |
+| TruncatedSVD | 0.023 / 0.023 / 0.023 | 0 / 0 / 0 | 88.9% / 95.4% |
 | Most popular | 0.015 / 0.015 / 0.015 | 0 / 0 / 0 | 100% / 100% |
 
 ![Figure 5](figures/boosted_exposure.png)
@@ -196,17 +212,19 @@ Cleaning removes 74% of fake ratings and 0.11% of genuine ratings.
 
 ## 6. Discussion
 
-- **User-based kNN is the model shilling attacks target**, and the experiment shows it: fake profiles become "neighbours" of real users, so boosted products appear three times as often. Cleaning removes most of that effect.
+- **User-based kNN is the model shilling attacks target**, and the experiment shows it: fake profiles become "neighbours" of real users, so boosted products appear three times as often. Cleaning brings that back to almost exactly the no-attack level (3.8 against 3.6).
 - **Other recommenders are hurt differently.** In item-based kNN the fake ratings make boosted products look *less* similar to what real users rate, so they drop out of lists. TruncatedSVD never recommends these small products at all. Yet the attack still changes about one in nine of their recommendations, and cleaning restores most of them. Measuring how much each list changes is therefore as important as counting boosted products.
-- **Cleaning is safe for quality**: NDCG@10 is the same in all three versions, because only 0.11% of genuine ratings are removed.
-- **Burst attacks are the weak spot.** Each burst profile rates only a few products and looks like a genuine one-off shopper, so account-level features cannot separate them. The signal is at the product level (many ratings for one product within a few days), which is the natural next step.
+- **Cleaning is safe for quality**: NDCG@10 is the same in all three versions, because only 0.3% of genuine ratings are removed.
+- **Single accounts versus groups.** A burst profile looks like a genuine one-off shopper on its own, so account-level features cannot separate it. Looking at the group (how many brand-new accounts rated the same product within days) catches almost all of them, with a model that never saw a burst attack. Coordination is the signal, not any one account's behaviour.
+- **A confidence interval matters for small products.** Using the lower end of a 95% interval removed 797 of the 804 false warnings on genuine products, while every boosted product stayed flagged.
 - **Timing features dominate.** Simulated profiles are active for a short time; a smarter attacker could spread ratings out, so timing alone should not be trusted on real data.
 
 ## 7. Limitations
 
 - Attacks are simulated; real fraud may look different, and the numbers measure performance on these attack models only.
 - The demo works only for products in the Video Games dataset; nothing is fetched from live Amazon or Flipkart. Flipkart is not included because no public Flipkart dataset with user ids and rating times was found.
-- About a quarter of fake ratings (mostly burst) remain after cleaning.
+- About 2% of fake ratings remain after cleaning, and about 0.3% of genuine accounts are wrongly flagged.
+- The campaign detector looks for groups of new accounts within 3 days; a slower campaign spread over weeks would need a longer window.
 - "Similar products" come from rating patterns only, so on sparse data some suggestions are loosely related.
 
 ## 8. Conclusion
@@ -215,7 +233,7 @@ Classic machine learning on rating behaviour alone can detect most simulated fak
 
 ## 9. Future work
 
-- Product-level burst detection (ratings per product per 3-day window) to catch coordinated campaigns.
+- Campaigns spread over longer windows, and groups of accounts that repeatedly rate the same products together.
 - Testing on a dataset with real spam labels, such as YelpCHI.
 - Rating-prediction metrics such as prediction shift, alongside top-10 metrics.
 
@@ -231,3 +249,4 @@ Classic machine learning on rating behaviour alone can detect most simulated fak
 - Mobasher, B., Burke, R., Bhaumik, R., and Williams, C. (2007). Toward trustworthy recommender systems: an analysis of attack models and algorithm robustness. *ACM Transactions on Internet Technology*, 7(4).
 - Pedregosa, F., et al. (2011). Scikit-learn: machine learning in Python. *Journal of Machine Learning Research*, 12, 2825–2830.
 - Sarwar, B., Karypis, G., Konstan, J., and Riedl, J. (2001). Item-based collaborative filtering recommendation algorithms. *Proceedings of WWW*.
+- Wilson, E. B. (1927). Probable inference, the law of succession, and statistical inference. *Journal of the American Statistical Association*, 22(158), 209–212.

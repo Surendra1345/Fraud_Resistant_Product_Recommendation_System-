@@ -29,6 +29,7 @@
   }
 
   function short(text, n) { text = String(text || ""); return text.length > n ? text.slice(0, n - 1).trim() + "\u2026" : text; }
+  function thousands(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
   function fmt(x, d) { return (x === null || x === undefined) ? "\u2013" : Number(x).toFixed(d); }
 
   function verdictDot(verdict) {
@@ -236,11 +237,12 @@
       signs.appendChild(chip);
     });
 
+    renderBreakdown(data);
     renderPicks(data.picks || []);
     drawMap(data);
-    if (window.innerWidth < 900 || window.scrollY < 200) {
-      section.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    // always bring the new result into view, so opening a safer pick from the bottom of the page is visible
+    var top = section.getBoundingClientRect().top + window.pageYOffset - 12;
+    window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   }
 
   function renderPicks(picks) {
@@ -268,51 +270,201 @@
     });
   }
 
-  /* ---------------- 3D map (Plotly) ---------------- */
+  /* ---------------- 3D map (Canvas 2D, no WebGL needed) ---------------- */
+  // Axis ranges in data units: log10(days active + 1), log10(days between ratings + 0.01), push in stars.
+  var RANGES = [[0, 4], [-1, 3.5], [-3.5, 3.5]];
+  var TICKS = [
+    { vals: [0, 1, 2, 3, 4], text: ["1", "10", "100", "1k", "10k"], title: "days active" },
+    { vals: [-1, 0, 1, 2, 3], text: ["0.1", "1", "10", "100", "1k"], title: "days between ratings" },
+    { vals: [-3, -2, -1, 0, 1, 2, 3], text: ["-3", "-2", "-1", "0", "+1", "+2", "+3"], title: "push above average (stars)" }
+  ];
+  var map = { yaw: -0.9, pitch: 0.42, zoom: 1, auto: true, layers: null, raf: 0, visible: true };
+
+  function norm(v, axis) { var r = RANGES[axis]; return ((v - r[0]) / (r[1] - r[0])) * 2 - 1; }
+  function packLayer(d, style) {
+    var n = d.x.length, pts = new Float32Array(n * 3);
+    for (var i = 0; i < n; i++) {
+      pts[i * 3] = norm(d.x[i], 0); pts[i * 3 + 1] = norm(d.y[i], 1); pts[i * 3 + 2] = norm(d.z[i], 2);
+    }
+    return { pts: pts, n: n, style: style };
+  }
+  function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+  function project(x, y, z, w, h) {
+    // data axes: x -> horizontal, y -> depth, z -> up; rotate around the vertical axis then tilt
+    var cy = Math.cos(map.yaw), sy = Math.sin(map.yaw), cp = Math.cos(map.pitch), sp = Math.sin(map.pitch);
+    var X = x * cy - y * sy, Y = x * sy + y * cy;
+    var Z = z * cp + Y * sp, D = Y * cp - z * sp;      // D = distance into the screen
+    var f = 3.4, s = (Math.min(w, h) * 0.27 * map.zoom) * f / (f + D);
+    return [w / 2 + X * s, h * 0.45 - Z * s, D];
+  }
+
+  function drawMapFrame() {
+    var canvas = $("#map-canvas");
+    if (!canvas || !map.layers) return;
+    var dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    }
+    var ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    var ink = cssVar("--ink") || "#16202B", muted = cssVar("--muted") || "#5A6676", line = cssVar("--line") || "#D7DEE8";
+
+    // floor grid and box edges
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = line;
+    function seg(a, b) { var p = project(a[0], a[1], a[2], w, h), q = project(b[0], b[1], b[2], w, h); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); }
+    for (var g = -1; g <= 1.0001; g += 0.5) { seg([g, -1, -1], [g, 1, -1]); seg([-1, g, -1], [1, g, -1]); }
+    var C = [-1, 1];
+    C.forEach(function (a) { C.forEach(function (b) { seg([a, b, -1], [a, b, 1]); seg([a, -1, b], [a, 1, b]); seg([-1, a, b], [1, a, b]); }); });
+
+    // axis ticks and titles on the front edges
+    ctx.fillStyle = muted; ctx.font = "11px Inter, Segoe UI, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    var yFront = Math.sin(map.yaw) > 0 ? -1 : 1, xFront = Math.cos(map.yaw) > 0 ? 1 : -1;
+    TICKS[0].vals.forEach(function (v, i) { var p = project(norm(v, 0), yFront * 1.12, -1.08, w, h); ctx.fillText(TICKS[0].text[i], p[0], p[1]); });
+    TICKS[1].vals.forEach(function (v, i) { var p = project(xFront * 1.12, norm(v, 1), -1.08, w, h); ctx.fillText(TICKS[1].text[i], p[0], p[1]); });
+    TICKS[2].vals.forEach(function (v, i) { var p = project(-xFront * 1.08, yFront * 1.08, norm(v, 2), w, h); ctx.fillText(TICKS[2].text[i], p[0], p[1]); });
+    ctx.fillStyle = ink; ctx.font = "600 12px Inter, Segoe UI, sans-serif";
+    var t0 = project(0, yFront * 1.32, -1.15, w, h); ctx.fillText(TICKS[0].title, t0[0], t0[1]);
+    var t1 = project(xFront * 1.34, 0, -1.15, w, h); ctx.fillText(TICKS[1].title, t1[0], t1[1]);
+    var t2 = project(-xFront * 1.1, yFront * 1.1, 1.22, w, h); ctx.fillText(TICKS[2].title, t2[0], t2[1]);
+
+    // points: background layers sorted back to front, then this product's raters on top
+    var L = map.layers, bg = [L[0], L[1]], all = [];
+    bg.forEach(function (layer, li) {
+      for (var i = 0; i < layer.n; i++) {
+        var p = project(layer.pts[i * 3], layer.pts[i * 3 + 1], layer.pts[i * 3 + 2], w, h);
+        all.push([p[2], p[0], p[1], li]);
+      }
+    });
+    all.sort(function (a, b) { return b[0] - a[0]; });
+    for (var k = 0; k < all.length; k++) {
+      var it = all[k], st = bg[it[3]].style, shade = Math.max(0.35, Math.min(1, 0.75 - it[0] * 0.3));
+      ctx.globalAlpha = st.alpha * shade;
+      ctx.fillStyle = st.colour;
+      ctx.fillRect(it[1] - st.size / 2, it[2] - st.size / 2, st.size, st.size);
+    }
+    ctx.globalAlpha = 1;
+    [L[2], L[3]].forEach(function (layer) {
+      var st = layer.style;
+      for (var i = 0; i < layer.n; i++) {
+        var p = project(layer.pts[i * 3], layer.pts[i * 3 + 1], layer.pts[i * 3 + 2], w, h);
+        ctx.beginPath();
+        if (st.shape === "diamond") {
+          ctx.moveTo(p[0], p[1] - st.size); ctx.lineTo(p[0] + st.size, p[1]); ctx.lineTo(p[0], p[1] + st.size); ctx.lineTo(p[0] - st.size, p[1]); ctx.closePath();
+        } else { ctx.arc(p[0], p[1], st.size * 0.8, 0, Math.PI * 2); }
+        ctx.fillStyle = st.colour; ctx.fill();
+        ctx.lineWidth = 1.2; ctx.strokeStyle = st.edge; ctx.stroke();
+      }
+    });
+  }
+
+  function tick() {
+    map.raf = 0;
+    if (map.auto && map.visible) {
+      map.yaw += 0.004; map.frames = (map.frames || 0) + 1;
+      if (map.frames > 1800) map.auto = false;  // stop turning after about 30 seconds
+      drawMapFrame(); map.raf = requestAnimationFrame(tick);
+    }
+  }
+  function startAuto() { if (!map.raf) map.raf = requestAnimationFrame(tick); }
+
+  (function initMapInput() {
+    var canvas = $("#map-canvas"), pointers = {}, last = null, pinch = 0;
+    if (!canvas) return;
+    function stopAuto() { map.auto = false; var hint = $("#map-hint"); if (hint) hint.style.opacity = "0"; }
+    canvas.addEventListener("pointerdown", function (e) { canvas.setPointerCapture(e.pointerId); pointers[e.pointerId] = [e.clientX, e.clientY]; last = [e.clientX, e.clientY]; stopAuto(); });
+    canvas.addEventListener("pointermove", function (e) {
+      if (!pointers[e.pointerId]) return;
+      pointers[e.pointerId] = [e.clientX, e.clientY];
+      var ids = Object.keys(pointers);
+      if (ids.length === 2) {
+        var a = pointers[ids[0]], b = pointers[ids[1]], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (pinch) map.zoom = Math.max(0.5, Math.min(3, map.zoom * d / pinch));
+        pinch = d;
+      } else if (last) {
+        map.yaw += (e.clientX - last[0]) * 0.008;
+        map.pitch = Math.max(-0.2, Math.min(1.45, map.pitch + (e.clientY - last[1]) * 0.006));
+        last = [e.clientX, e.clientY];
+      }
+      drawMapFrame();
+    });
+    function up(e) { delete pointers[e.pointerId]; pinch = 0; last = null; }
+    canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
+    canvas.addEventListener("wheel", function (e) { e.preventDefault(); stopAuto(); map.zoom = Math.max(0.5, Math.min(3, map.zoom * (e.deltaY < 0 ? 1.1 : 0.9))); drawMapFrame(); }, { passive: false });
+    canvas.addEventListener("dblclick", function () { map.yaw = -0.9; map.pitch = 0.42; map.zoom = 1; drawMapFrame(); });
+    if (window.ResizeObserver) new ResizeObserver(function () { drawMapFrame(); }).observe(canvas);
+    if (window.IntersectionObserver) new IntersectionObserver(function (en) { map.visible = en[0].isIntersecting; if (map.visible) startAuto(); }).observe(canvas);
+  })();
+
   function loadAccounts() {
     if (accounts) return Promise.resolve(accounts);
     return api("/api/accounts").then(function (a) { accounts = a; return a; });
   }
 
   function drawMap(data) {
-    var box = $("#map3d");
-    if (!window.Plotly) {
-      box.innerHTML = '<div class="map-msg">The 3D map couldn\u2019t start: its chart library (Plotly) didn\u2019t load. Try refreshing the page.</div>';
-      return;
-    }
     loadAccounts().then(function (a) {
-      var dark = isDark();
-      var ink = dark ? "#E8EEF5" : "#16202B", grid = dark ? "#2A394B" : "#D7DEE8", pane = dark ? "#111B27" : "#F4F7FB";
-      function trace(d, name, colour, size, opacity, symbol, line) {
-        return { type: "scatter3d", mode: "markers", name: name, x: d.x, y: d.y, z: d.z, hoverinfo: "name",
-          marker: { size: size, color: colour, opacity: opacity, symbol: symbol || "circle", line: line || { width: 0 } } };
-      }
-      var traces = [
-        trace(a.normal, "Normal accounts", "#56B4E9", 2, 0.28),
-        trace(a.flagged, "Flagged accounts", "#D55E00", 2.4, 0.5),
-        trace(data.raters.normal, "This product's raters", "#0072B2", 6, 1, "circle", { width: 1, color: ink }),
-        trace(data.raters.flagged, "Its flagged raters", "#F0E442", 6, 1, "diamond", { width: 1, color: "#1B1F24" })
+      var ink = cssVar("--ink") || "#16202B";
+      map.layers = [
+        packLayer(a.normal, { colour: "#56B4E9", size: 2.2, alpha: 0.5 }),
+        packLayer(a.flagged, { colour: "#D55E00", size: 2.6, alpha: 0.75 }),
+        packLayer(data.raters.normal, { colour: "#0072B2", size: 6, edge: ink, shape: "circle" }),
+        packLayer(data.raters.flagged, { colour: "#F0E442", size: 6.5, edge: "#1B1F24", shape: "diamond" })
       ];
-      function axis(title, tickvals, ticktext) {
-        return { title: { text: title, font: { size: 12, color: ink } }, tickvals: tickvals, ticktext: ticktext,
-          tickfont: { size: 10, color: ink }, gridcolor: grid, zerolinecolor: grid, backgroundcolor: pane, showbackground: true };
-      }
-      var layout = {
-        paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", showlegend: false,
-        margin: { l: 0, r: 0, t: 0, b: 0 },
-        scene: {
-          xaxis: axis("days active", [0, 1, 2, 3], ["1", "10", "100", "1000"]),
-          yaxis: axis("days between ratings", [-1, 0, 1, 2, 3], ["0.1", "1", "10", "100", "1000"]),
-          zaxis: axis("push above average (stars)"),
-          camera: { eye: { x: 1.55, y: -1.45, z: 0.75 } },
-          aspectmode: "cube"
-        },
-        font: { family: "Inter, Segoe UI, Roboto, sans-serif", color: ink }
-      };
-      box.innerHTML = "";
-      Plotly.react(box, traces, layout, { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["toImage", "resetCameraLastSave3d"] });
+      drawMapFrame();
+      if (map.auto) startAuto();
     }).catch(function () {
-      box.innerHTML = '<div class="map-msg">Couldn\u2019t load the account map.</div>';
+      var hint = $("#map-hint"); if (hint) hint.textContent = "Couldn\u2019t load the account map.";
+    });
+  }
+
+  /* ---------------- detection breakdown ---------------- */
+  var SIGNAL_FORMAT = {
+    median_rater_days: { fmt: function (v) { return v === null ? "\u2013" : thousands(v) + " days"; }, bad: "low" },
+    short_share: { fmt: function (v) { return v === null ? "\u2013" : Math.round(v * 100) + "%"; }, bad: "high" },
+    max_burst: { fmt: function (v) { return v === null ? "\u2013" : Math.round(v) + (Math.round(v) === 1 ? " account" : " accounts"); }, bad: "high" },
+    five_star_share: { fmt: function (v) { return v === null ? "\u2013" : Math.round(v * 100) + "%"; }, bad: "high" }
+  };
+
+  function renderBreakdown(data) {
+    var p = data.product, sig = data.signals || {}, low = p.suspicious_low || 0, high = p.suspicious_high || 0;
+    var range = $("#ci-range"), point = $("#ci-point");
+    range.style.left = "0%"; range.style.width = "0%"; point.style.left = "0%";
+    requestAnimationFrame(function () {
+      range.style.left = (low * 100).toFixed(1) + "%";
+      range.style.width = Math.max(1, (high - low) * 100).toFixed(1) + "%";
+      point.style.left = ((p.suspicious_share || 0) * 100).toFixed(1) + "%";
+    });
+    $("#ci-text").textContent = p.n_suspicious > 0
+      ? p.n_suspicious + " of " + p.n_ratings + " ratings (" + Math.round(p.suspicious_share * 100) + "%) come from flagged accounts. With 95% confidence the true share is between " + Math.round(low * 100) + "% and " + Math.round(high * 100) + "%; the score uses the lower end, so small products aren\u2019t flagged on thin evidence."
+      : "No ratings come from flagged accounts. Even allowing for chance, at most " + Math.round(high * 100) + "% could be suspicious.";
+    $("#f-rf").textContent = sig.flagged_by_rf || 0;
+    $("#f-burst").textContent = sig.flagged_by_burst || 0;
+    $("#f-score").textContent = sig.mean_score_flagged === null || sig.mean_score_flagged === undefined ? "\u2013" : Math.round(sig.mean_score_flagged * 100) + "%";
+
+    var ul = $("#signals"); ul.innerHTML = "";
+    (data.typical || []).forEach(function (t) {
+      var spec = SIGNAL_FORMAT[t.signal]; if (!spec) return;
+      var v = sig[t.signal];
+      var unusual = v !== null && v !== undefined && (spec.bad === "high" ? v > t.high : v < t.low);
+      var li = el("li", "signal");
+      li.appendChild(el("span", "s-name", t.label));
+      var st = el("span", "s-status " + (unusual ? "warn" : "ok"), (unusual ? "! Unusual" : "\u2713 Normal"));
+      li.appendChild(st);
+      var bars = el("div", "s-bars"), max = Math.max(v || 0, t.typical || 0, t.high || 0) * 1.08 || 1;
+      [["This product", v, "this"], ["Typical", t.typical, "typ"]].forEach(function (row) {
+        var r = el("div", "s-bar " + row[2]);
+        r.appendChild(el("span", null, row[0]));
+        var track = el("div", "track"), fill = el("div", "fill");
+        track.appendChild(fill); r.appendChild(track);
+        r.appendChild(el("b", null, spec.fmt(row[1])));
+        bars.appendChild(r);
+        requestAnimationFrame(function () { fill.style.width = Math.min(100, ((row[1] || 0) / max) * 100).toFixed(1) + "%"; });
+      });
+      li.appendChild(bars);
+      ul.appendChild(li);
     });
   }
 
@@ -324,7 +476,7 @@
     var flaggedBoosted = 0;
     (s.verdicts || []).forEach(function (v) { if (v.verdict !== "Reliable") flaggedBoosted += v.boosted || 0; });
     var items = [
-      [s.products.toLocaleString(), "products checked"],
+      [thousands(s.products), "products checked"],
       [Math.round((seen.recall || 0) * 100) + "%", "fake accounts caught (known attack types)"],
       [flaggedBoosted + " of " + boosted, "boosted products flagged"],
       [Math.round((seen.precision || 0) * 100) + "%", "of flags are right"]

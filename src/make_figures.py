@@ -59,41 +59,65 @@ def feature_importance() -> None:
 
 
 def recall_by_attack() -> None:
+    """Share of fake accounts caught, Random Forest alone vs with the campaign detector."""
     data = pd.read_pickle(ld.PROCESSED_DIR / "user_features.pkl")
     splits = dt.make_splits(data)
     with open(MODELS_DIR / "isolation_forest.pkl", "rb") as f:
         iso = pickle.load(f)
     with open(MODELS_DIR / "random_forest.pkl", "rb") as f:
         saved = pickle.load(f)
-    rows = []
-    for name, df in {"seen": splits.test_seen, "unseen": splits.test_unseen}.items():
+    with open(MODELS_DIR / "campaign_model.pkl", "rb") as f:
+        campaign = pickle.load(f)
+    rf_only, final = [], []
+    for df in (splits.test_seen, splits.test_unseen):
         df = df.assign(**{dt.IF_SCORE: dt.isolation_scores(iso, df)})
-        flags = pd.Series(
-            saved["model"].predict_proba(df[saved["features"]])[:, 1] >= saved["threshold"],
-            index=df.index,
-        )
-        rows.append(dt.recall_by_attack(df, flags))
-    recall = pd.concat(rows).groupby(level=0).first().reindex(["random", "average", "bandwagon", "burst"])
-    fig, ax = plt.subplots(figsize=(6, 4))
-    colours = ["steelblue", "steelblue", "darkorange", "darkorange"]
-    ax.bar(recall.index, recall.values * 100, color=colours)
-    for i, v in enumerate(recall.values * 100):
-        ax.text(i, v + 2, f"{v:.1f}%", ha="center")
-    ax.set(title="Fake accounts caught, by attack type", ylabel="Recall (%)", ylim=(0, 125))
-    ax.text(0.5, 114, "seen in training", ha="center", color="steelblue")
-    ax.text(2.5, 114, "never seen in training", ha="center", color="darkorange")
+        p = saved["model"].predict_proba(df[saved["features"]])[:, 1]
+        rf_only.append(dt.recall_by_attack(df, pd.Series(p >= saved["threshold"], index=df.index)))
+        both = dt.combined_flags(p, saved["threshold"], dt.campaign_flags(campaign, df))
+        final.append(dt.recall_by_attack(df, pd.Series(both, index=df.index)))
+    order = ["random", "average", "bandwagon", "burst"]
+    table = pd.DataFrame({
+        "Random Forest only": pd.concat(rf_only).groupby(level=0).first().reindex(order),
+        "With campaign detector (final)": pd.concat(final).groupby(level=0).first().reindex(order),
+    }) * 100
+    fig, ax = plt.subplots(figsize=(7, 4))
+    table.plot.bar(ax=ax, color=["#9AA6B6", "#0072B2"], rot=0, width=0.75)
+    for container in ax.containers:
+        ax.bar_label(container, fmt="%.0f%%", fontsize=9, padding=2)
+    ax.set(title="Fake accounts caught, by attack type", ylabel="Recall (%)", xlabel="", ylim=(0, 118))
+    ax.axvline(1.5, color="#5A6676", linestyle=":", linewidth=1)
+    ax.text(0.5, 110, "seen in training", ha="center", color="#5A6676", fontsize=9)
+    ax.text(2.5, 110, "never seen in training", ha="center", color="#5A6676", fontsize=9)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2, fontsize=9, frameon=False)
     _save(fig, "recall_by_attack.png")
+    print(table.round(1))
 
 
 def verdicts() -> None:
+    """Verdicts for boosted and genuine products, in the website's colour-blind-safe colours."""
     rel = pd.read_pickle(ld.PROCESSED_DIR / "product_reliability.pkl")
-    table = rel.groupby("attacked")["verdict"].value_counts().unstack(0).fillna(0)
-    table.columns = ["genuine products", "boosted products"]
-    share = table / table.sum() * 100
-    fig, ax = plt.subplots(figsize=(7, 4))
-    share.T.plot.barh(stacked=True, ax=ax, color=["crimson", "orange", "seagreen"])
-    ax.set(title="Product verdicts", xlabel="% of products", ylabel="")
-    ax.legend(title="", bbox_to_anchor=(1, 1))
+    order = ["Highly suspicious", "Some suspicious activity", "Reliable"]
+    counts = rel.groupby("attacked")["verdict"].value_counts().unstack(0).reindex(order).fillna(0).astype(int)
+    counts.columns = ["genuine products", "boosted products"]
+    counts = counts[["boosted products", "genuine products"]]
+    share = counts / counts.sum() * 100
+    fig, ax = plt.subplots(figsize=(9, 3.2))
+    share.T.plot.barh(stacked=True, ax=ax, color=["#D55E00", "#E69F00", "#0072B2"], width=0.6)
+    for y, (label, row) in enumerate(counts.T.iterrows()):
+        left, small = 0.0, []
+        for verdict in order:
+            n, width = row[verdict], share.loc[verdict, label]
+            if n and width > 8:
+                ax.text(left + width / 2, y, f"{n:,}", va="center", ha="center",
+                        color="white", fontsize=10, fontweight="bold")
+            elif n:
+                small.append(f"{n:,} {verdict.lower().replace(' activity', '')}")
+            left += width
+        if small:
+            ax.text(101.5, y, " + ".join(small), va="center", ha="left", fontsize=9, color="#1F2937")
+    ax.invert_yaxis()
+    ax.set(title="Product verdicts", xlabel="% of products", ylabel="", xlim=(0, 100))
+    ax.legend(title="", loc="upper center", bbox_to_anchor=(0.5, -0.25), ncol=3, frameon=False, fontsize=9)
     _save(fig, "verdicts.png")
 
 

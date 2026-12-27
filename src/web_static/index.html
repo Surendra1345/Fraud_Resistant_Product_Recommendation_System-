@@ -93,11 +93,37 @@
         </article>
       </div>
 
+      <article class="card breakdown-card">
+        <div class="bd-head">
+          <h3>Detection breakdown</h3>
+          <p class="sub">How the models reached this verdict, and how this product compares with a typical Reliable product.</p>
+        </div>
+        <div class="bd-grid">
+          <div class="bd-confidence">
+            <p class="bd-label">How sure is the result?</p>
+            <div class="ci" aria-hidden="true">
+              <div class="ci-track"><div id="ci-range" class="ci-range"></div><div id="ci-point" class="ci-point"></div></div>
+              <div class="ci-scale"><span>0%</span><span>50%</span><span>100%</span></div>
+            </div>
+            <p id="ci-text" class="ci-text"></p>
+            <ul class="bd-facts">
+              <li><span>Flagged by Random Forest</span><b id="f-rf">0</b></li>
+              <li><span>Flagged by burst detector</span><b id="f-burst">0</b></li>
+              <li><span>Random Forest confidence for the accounts it flagged</span><b id="f-score">–</b></li>
+            </ul>
+          </div>
+          <div class="bd-signals">
+            <p class="bd-label">Signals compared with typical products</p>
+            <ul id="signals" class="signals"></ul>
+          </div>
+        </div>
+      </article>
+
       <article class="card map-card">
         <div class="map-head">
           <div>
             <h3>Who rated it, in 3D</h3>
-            <p class="sub">Every dot is an account, placed by how long it was active, how quickly it rated, and how far it pushed a product above its average. Drag to rotate, pinch or scroll to zoom.</p>
+            <p class="sub">Every dot is an account, placed by how long it was active, how quickly it rated, and how far it pushed a product above its average. Drag to rotate, scroll or pinch to zoom, double-click to reset.</p>
           </div>
           <ul class="legend">
             <li><i class="dot sky"></i>Normal accounts</li>
@@ -106,7 +132,10 @@
             <li><i class="dia yellow"></i>Its flagged raters</li>
           </ul>
         </div>
-        <div id="map3d" class="map3d" role="img" aria-label="3D map of accounts"></div>
+        <div class="map3d" id="map3d">
+          <canvas id="map-canvas" role="img" aria-label="3D map of accounts. Flagged accounts form their own cluster."></canvas>
+          <p id="map-hint" class="map-hint">Drag to rotate</p>
+        </div>
       </article>
 
       <section class="picks-sec">
@@ -137,7 +166,6 @@
     <p class="foot-small">Fraud-Resistant Product Recommendation System · Python, scikit-learn and SQLite</p>
   </footer>
 
-  <script src="vendor/plotly-gl3d.min.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

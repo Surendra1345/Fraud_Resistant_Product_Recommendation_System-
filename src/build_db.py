@@ -5,13 +5,15 @@ The database is ``dataset/fraud_results.db`` and holds:
 
     products             one row per product: name, reliability, verdict,
                          raw and cleaned average rating
-    suspicious_users     users the Random Forest flagged, with their reasons
+    suspicious_users     users either model flagged, with their reasons
     product_reasons      for each product, the most common reasons among the
                          flagged users who rated it
     similar_products     up to 50 similar products per product (item kNN
                          trained on the cleaned ratings)
     detection_metrics    precision, recall, F1 and ROC-AUC from notebook 04
     recommendation_metrics  results from notebook 05
+    product_signals      per-product signals for the website's detection breakdown
+    typical_signals      what those signals look like for a typical Reliable product
     account_map          three behaviour features per account, for the UI's
                          3D chart (active span, gap between ratings, largest
                          push above a product's average) and whether it was flagged
@@ -29,6 +31,7 @@ import re
 import sqlite3
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from src import load_data as ld
@@ -47,10 +50,59 @@ def _products_table() -> pd.DataFrame:
     out = out.reset_index().rename(columns={"index": "parent_asin"})
     cols = [
         "parent_asin", "title", "store", "price", "n_ratings", "n_suspicious",
-        "suspicious_share", "reliability", "verdict", "raw_mean", "clean_mean",
-        "clean_n", "rating_gap", "attacked",
+        "suspicious_share", "suspicious_low", "suspicious_high", "reliability", "verdict",
+        "raw_mean", "clean_mean", "clean_n", "rating_gap", "attacked",
     ]
     return out[cols]
+
+
+SIGNAL_INFO = {
+    "median_rater_days": "Typical rater's account age (days active)",
+    "short_share": "Raters active for under a week",
+    "max_burst": "Biggest burst of short-lived accounts in 3 days",
+    "five_star_share": "Ratings that are 5 stars",
+}
+
+
+def _product_signals_table() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Per-product signals for the website's detection breakdown, plus typical values."""
+    from src.features import SHORT_LIVED_DAYS, rating_bursts
+
+    ratings = pd.read_pickle(ld.PROCESSED_DIR / "ratings_scored.pkl")
+    features = pd.read_pickle(ld.PROCESSED_DIR / "user_features.pkl")
+    scores = pd.read_pickle(ld.PROCESSED_DIR / "user_scores.pkl")
+    span = features["active_span_days"]
+    bursts = rating_bursts(ratings, span)
+
+    df = ratings[["user_id", "parent_asin", "rating"]].copy()
+    df["span"] = df["user_id"].map(span)
+    df["short"] = df["span"] < SHORT_LIVED_DAYS
+    df["five"] = df["rating"] == 5
+    for col in ("flagged", "rf_flag", "campaign_flag", "p_suspicious"):
+        df[col] = df["user_id"].map(scores[col]) if col in scores.columns else np.nan
+    g = df.groupby("parent_asin")
+    flagged = df[df["flagged"].fillna(False).astype(bool)].groupby("parent_asin")
+    out = pd.DataFrame({
+        "median_rater_days": g["span"].median(),
+        "short_share": g["short"].mean(),
+        "five_star_share": g["five"].mean(),
+        "max_burst": bursts.groupby("parent_asin")["burst_short"].max(),
+        "flagged_by_rf": flagged["rf_flag"].sum(),
+        "flagged_by_burst": flagged["campaign_flag"].sum(),
+        "mean_score_flagged": df[df["rf_flag"].fillna(False).astype(bool)].groupby("parent_asin")["p_suspicious"].mean(),
+    })
+    out[["flagged_by_rf", "flagged_by_burst"]] = out[["flagged_by_rf", "flagged_by_burst"]].fillna(0).astype(int)
+
+    reliability = pd.read_pickle(ld.PROCESSED_DIR / "product_reliability.pkl")
+    reference = out.loc[reliability.index[reliability["verdict"] == "Reliable"]]
+    typical = pd.DataFrame({
+        "signal": list(SIGNAL_INFO),
+        "label": list(SIGNAL_INFO.values()),
+        "typical": [reference[c].median() for c in SIGNAL_INFO],
+        "low": [reference[c].quantile(0.05) for c in SIGNAL_INFO],
+        "high": [reference[c].quantile(0.95) for c in SIGNAL_INFO],
+    })
+    return out.reset_index().rename(columns={"index": "parent_asin"}), typical
 
 
 def _suspicious_users_table() -> pd.DataFrame:
@@ -79,6 +131,7 @@ SIGN_LABELS = {
     "verified_share": "few verified purchases",
     "mean_helpful": "few helpful votes",
     "if_score": "unusual behaviour overall (Isolation Forest)",
+    "co_burst": "part of a coordinated burst of new accounts",
 }
 _SIGN_PATTERNS = [
     (re.compile("^" + re.sub(r"\\\{value[^}]*\\\}", ".*", re.escape(text)) + "$"), key)
@@ -158,6 +211,9 @@ def build_database(path: Path = DB_FILE) -> Path:
         "account_map": _account_map_table(),
         "product_ratings": _product_ratings_table(),
     }
+    signals, typical = _product_signals_table()
+    tables["product_signals"] = signals
+    tables["typical_signals"] = typical
     with sqlite3.connect(path) as conn:
         for name, df in tables.items():
             df.to_sql(name, conn, index=False)
@@ -169,6 +225,7 @@ def build_database(path: Path = DB_FILE) -> Path:
             CREATE INDEX idx_similar_asin ON similar_products(parent_asin);
             CREATE UNIQUE INDEX idx_account_user ON account_map(user_id);
             CREATE INDEX idx_ratings_asin ON product_ratings(parent_asin);
+            CREATE UNIQUE INDEX idx_signals_asin ON product_signals(parent_asin);
             """
         )
     for name, df in tables.items():
@@ -180,7 +237,10 @@ def build_database(path: Path = DB_FILE) -> Path:
 # --------------------------------------------------------------------------- queries
 
 
-REQUIRED_TABLES = {"products", "product_reasons", "similar_products", "account_map", "product_ratings"}
+REQUIRED_TABLES = {
+    "products", "product_reasons", "similar_products", "account_map", "product_ratings",
+    "product_signals", "typical_signals",
+}
 
 
 def has_all_tables(path: Path = DB_FILE) -> bool:
@@ -250,6 +310,11 @@ def product_report(conn: sqlite3.Connection, asin: str) -> dict:
             f"{report['n_suspicious']} of its {report['n_ratings']} ratings "
             f"({report['suspicious_share']:.0%}) come from accounts flagged as suspicious."
         )
+        if "suspicious_low" in report and pd.notna(report.get("suspicious_low")):
+            why.append(
+                f"With 95% confidence, between {report['suspicious_low']:.0%} and "
+                f"{report['suspicious_high']:.0%} of its ratings are suspicious; the score uses the lower end."
+            )
         if pd.notna(report["clean_mean"]) and abs(report["rating_gap"]) >= 0.05:
             direction = "falls" if report["rating_gap"] > 0 else "rises"
             why.append(

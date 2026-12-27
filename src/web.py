@@ -96,6 +96,7 @@ class Store:
                 row = found.iloc[0]
                 self.examples.append({"label": label, "asin": row["parent_asin"], "verdict": row["verdict"]})
         self.summary = self._summary(conn)
+        self.typical = _clean(pd.read_sql_query("SELECT * FROM typical_signals", conn).to_dict("records"))
         conn.close()
 
     def conn(self) -> sqlite3.Connection:
@@ -140,8 +141,11 @@ class Store:
             "SELECT a.* FROM product_ratings p JOIN account_map a ON a.user_id = p.user_id"
             " WHERE p.parent_asin = ?", conn, params=[asin],
         )
+        signals = pd.read_sql_query("SELECT * FROM product_signals WHERE parent_asin = ?", conn, params=[asin])
         return _clean({
             "product": report,
+            "signals": signals.iloc[0].to_dict() if len(signals) else {},
+            "typical": self.typical,
             "picks": picks.to_dict("records"),
             "raters": {
                 "normal": _xyz(raters[raters["flagged"] == 0]),
