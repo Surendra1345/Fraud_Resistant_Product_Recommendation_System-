@@ -188,6 +188,63 @@
     requestAnimationFrame(step);
   }
 
+  var BAND_TEXT = {
+    "Reliable": "A score of 80 to 100 means few or no ratings look suspicious.",
+    "Some suspicious activity": "A score of 50 to 79 means at least 1 in 5 ratings look suspicious.",
+    "Highly suspicious": "A score below 50 means at least half of its ratings look suspicious."
+  };
+  var LOW_DATA = 10;   // fewer ratings than this is too little to be sure
+
+  function plural(n, one, many) { return thousands(n) + " " + (n === 1 ? one : many); }
+  function stars(x) { return fmt(x, 2) + " stars"; }
+
+  // How much evidence the verdict rests on: number of ratings and width of the 95% range.
+  function certainty(p) {
+    var n = p.n_ratings, lo = Math.round((p.suspicious_low || 0) * 100), hi = Math.round((p.suspicious_high || 0) * 100);
+    if (n < LOW_DATA) return { level: 1, label: "Low certainty", lowData: true,
+      why: "Only " + plural(n, "rating", "ratings") + ". One or two fake ratings would change the picture, so treat this result as a first look." };
+    if (n < 30 || hi - lo > 25) return { level: 2, label: "Medium certainty", lowData: false,
+      why: "Based on " + plural(n, "rating", "ratings") + ". That is enough for a fair picture, but more ratings could still move the score." };
+    return { level: 3, label: "High certainty", lowData: false,
+      why: "Based on " + plural(n, "rating", "ratings") + ", and the likely share of suspicious ratings is narrow: " + lo + "% to " + hi + "%." };
+  }
+
+  function renderSummary(p) {
+    var v = VERDICT[p.verdict] || VERDICT["Reliable"], n = p.n_ratings, k = p.n_suspicious || 0;
+    var head, text, gap = (p.raw_mean !== null && p.clean_mean !== null) ? p.raw_mean - p.clean_mean : null;
+    if (p.verdict === "Reliable") {
+      head = "Looks trustworthy";
+      text = k === 0 ? (n === 1 ? "Its only rating comes from a normal-looking account." : "All " + plural(n, "rating", "ratings") + " come from normal-looking accounts.")
+                     : "Only " + k + " of its " + plural(n, "rating", "ratings") + " come from accounts that look fake, too few to change the picture.";
+    } else {
+      head = p.verdict === "Highly suspicious" ? "Be careful" : "Check before you buy";
+      text = k + " of its " + plural(n, "rating", "ratings") + " come from accounts that look fake. ";
+      if (p.clean_mean === null) text += "Without them, no genuine ratings are left to judge it by.";
+      else if (Math.abs(gap) < 0.05) text += "Removing them barely changes its rating (" + stars(p.clean_mean) + ").";
+      else text += "Its real rating is about " + stars(p.clean_mean) + ", not " + stars(p.raw_mean) + ".";
+    }
+    $("#s-head").textContent = head;
+    $("#s-text").textContent = text;
+    var icon = $("#s-icon"); icon.textContent = v.sym; icon.className = "s-icon " + v.cls;
+    var cert = certainty(p), low = $("#s-lowdata");
+    low.hidden = !cert.lowData;
+    if (cert.lowData) {
+      low.innerHTML = "";
+      low.appendChild(el("b", null, "Too few ratings to be sure. "));
+      low.appendChild(document.createTextNode("This product has only " + plural(n, "rating", "ratings") + ", so even a perfect score here is weak evidence."));
+    }
+    $("#s-cert-dots").setAttribute("data-level", cert.level);
+    $("#s-cert-text").textContent = cert.label;
+  }
+
+  function whyLine(p) {
+    if (p.clean_mean === null) return "Every rating comes from a flagged account, so there is no genuine rating to show.";
+    var gap = p.raw_mean - p.clean_mean;
+    if (Math.abs(gap) < 0.05) return "The two bars match: nobody was pushing this product's rating.";
+    if (gap > 0) return "Flagged accounts push the rating up by " + fmt(gap, 2) + " stars. The coloured bar is what genuine shoppers think.";
+    return "Flagged accounts pull the rating down by " + fmt(-gap, 2) + " stars. The coloured bar is what genuine shoppers think.";
+  }
+
   function render(data) {
     var p = data.product, v = VERDICT[p.verdict] || VERDICT["Reliable"];
     var section = $("#result");
@@ -198,10 +255,12 @@
     $("#p-title").textContent = p.title;
     var pillBox = $("#p-pill"); pillBox.replaceWith(pill(p.verdict)); 
     var newPill = section.querySelector(".verdict-row .pill"); newPill.id = "p-pill";
-    $("#p-meta").textContent = p.n_ratings + " ratings \u00b7 id " + p.parent_asin;
-    $("#p-summary").textContent = p.n_suspicious > 0
-      ? Math.round(p.suspicious_share * 100) + "% of its ratings come from accounts that look suspicious."
-      : "None of its ratings come from accounts that look suspicious.";
+    $("#p-meta").textContent = thousands(p.n_ratings) + (p.n_ratings === 1 ? " rating" : " ratings") + " \u00b7 id " + p.parent_asin;
+    $("#p-summary").textContent = BAND_TEXT[p.verdict] || "";
+    renderSummary(p);
+    var basis = $("#g-basis"), cert = certainty(p);
+    basis.textContent = "based on " + thousands(p.n_ratings) + (p.n_ratings === 1 ? " rating" : " ratings") + (cert.lowData ? ", too few to be sure" : "");
+    basis.className = "g-basis" + (cert.lowData ? " low" : "");
 
     // gauge
     var g = $("#g-value");
@@ -222,13 +281,10 @@
       val.textContent = fmt(bars[k], 2) + " \u2605";
     });
 
-    // reasons
-    var ul = $("#why-list"); ul.innerHTML = "";
-    (p.why || []).forEach(function (line) {
-      if (line.indexOf("Most common warning signs") === 0) return;  // shown as chips below
-      ul.appendChild(el("li", null, line));
-    });
+    // what the two bars mean, in one sentence
+    $("#why-line").textContent = whyLine(p);
     var signs = $("#signs"); signs.innerHTML = "";
+    $("#signs-label").hidden = !(p.warning_signs || []).length;
     (p.warning_signs || []).forEach(function (s) {
       var chip = el("span", "sign");
       chip.appendChild(document.createTextNode(s.reason + " "));
@@ -247,6 +303,9 @@
 
   function renderPicks(picks) {
     var box = $("#picks"); box.innerHTML = "";
+    var note = $("#picks-note"), strong = picks.filter(function (pk) { return (pk.shared_raters || 0) >= 2; }).length;
+    note.hidden = !(picks.length && strong === 0);
+    note.textContent = "This product has few genuine raters, so each pick rests on a single shared shopper. Treat them as loose ideas.";
     if (!picks.length) {
       box.appendChild(el("p", "sub", "No Reliable, well-rated similar products were found for this one."));
       return;
@@ -261,8 +320,13 @@
       var s = el("span", "stars", "\u2605".repeat(Math.round(pk.clean_mean)) + "\u2606".repeat(5 - Math.round(pk.clean_mean)));
       s.setAttribute("aria-hidden", "true");
       stars.appendChild(s);
-      stars.appendChild(document.createTextNode(" " + fmt(pk.clean_mean, 1) + " from " + pk.clean_n + " genuine ratings \u00b7 reliability " + Math.round(pk.reliability)));
+      stars.appendChild(document.createTextNode(" " + fmt(pk.clean_mean, 1) + " from " + pk.clean_n + " genuine ratings \u00b7 score " + Math.round(pk.reliability)));
       b.appendChild(stars);
+      var why = el("span", "p-why"), sh = pk.shared_raters || 0;
+      why.appendChild(el("b", null, sh >= 5 ? "Strong link: " : sh >= 2 ? "Some link: " : "Loose link: "));
+      why.appendChild(document.createTextNode(sh === 1 ? "1 shopper rated both" : sh + " shoppers rated both"));
+      if (pk.same_maker) why.appendChild(document.createTextNode(" \u00b7 same maker"));
+      b.appendChild(why);
       b.appendChild(el("span", "p-go", "Check this product \u2192"));
       b.addEventListener("click", function () { input.value = ""; openProduct(pk.parent_asin); });
       addTilt(b, 8);
@@ -274,9 +338,9 @@
   // Axis ranges in data units: log10(days active + 1), log10(days between ratings + 0.01), push in stars.
   var RANGES = [[0, 4], [-1, 3.5], [-3.5, 3.5]];
   var TICKS = [
-    { vals: [0, 1, 2, 3, 4], text: ["1", "10", "100", "1k", "10k"], title: "days active" },
-    { vals: [-1, 0, 1, 2, 3], text: ["0.1", "1", "10", "100", "1k"], title: "days between ratings" },
-    { vals: [-3, -2, -1, 0, 1, 2, 3], text: ["-3", "-2", "-1", "0", "+1", "+2", "+3"], title: "push above average (stars)" }
+    { vals: [0, 1, 2, 3, 4], text: ["1", "10", "100", "1k", "10k"], title: "account age (days)" },
+    { vals: [-1, 0, 1, 2, 3], text: ["0.1", "1", "10", "100", "1k"], title: "days between its ratings" },
+    { vals: [-3, -2, -1, 0, 1, 2, 3], text: ["-3", "-2", "-1", "0", "+1", "+2", "+3"], title: "stars above the product's average" }
   ];
   var map = { yaw: -0.9, pitch: 0.42, zoom: 1, auto: true, layers: null, raf: 0, visible: true };
 
@@ -290,13 +354,36 @@
   }
   function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
-  function project(x, y, z, w, h) {
-    // data axes: x -> horizontal, y -> depth, z -> up; rotate around the vertical axis then tilt
-    var cy = Math.cos(map.yaw), sy = Math.sin(map.yaw), cp = Math.cos(map.pitch), sp = Math.sin(map.pitch);
+  // data axes: x -> horizontal, y -> depth, z -> up; rotate around the vertical axis, tilt, then add perspective
+  function rotate(x, y, z, yaw, pitch) {
+    var cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
     var X = x * cy - y * sy, Y = x * sy + y * cy;
     var Z = z * cp + Y * sp, D = Y * cp - z * sp;      // D = distance into the screen
-    var f = 3.4, s = (Math.min(w, h) * 0.27 * map.zoom) * f / (f + D);
-    return [w / 2 + X * s, h * 0.45 - Z * s, D];
+    var k = 3.4 / (3.4 + D);
+    return [X * k, Z * k, D];
+  }
+  // Scale and centre that make the box, its ticks and its axis titles fill the panel at the current angle.
+  var fitCache = { key: "" };
+  function fit(w, h) {
+    var key = w + "x" + h + ":" + map.yaw.toFixed(4) + ":" + map.pitch.toFixed(4);
+    if (fitCache.key !== key) {
+      var yFront = Math.sin(map.yaw) > 0 ? -1 : 1, xFront = Math.cos(map.yaw) > 0 ? 1 : -1;
+      var pts = [];
+      [-1.12, 1.12].forEach(function (x) { [-1.12, 1.12].forEach(function (y) { [-1.1, 1.05].forEach(function (z) { pts.push([x, y, z]); }); }); });
+      pts.push([0, yFront * 1.55, -1.25], [xFront * 1.55, 0, -1.25], [-xFront * 1.1, yFront * 1.1, 1.3]);
+      var minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
+      pts.forEach(function (q) {
+        var r = rotate(q[0], q[1], q[2], map.yaw, map.pitch);
+        minX = Math.min(minX, r[0]); maxX = Math.max(maxX, r[0]); minZ = Math.min(minZ, r[1]); maxZ = Math.max(maxZ, r[1]);
+      });
+      var s = Math.min((w - Math.min(150, w * 0.2)) / (maxX - minX), (h - 40) / (maxZ - minZ));
+      fitCache = { key: key, s: s, mx: (minX + maxX) / 2, mz: (minZ + maxZ) / 2 };
+    }
+    return fitCache;
+  }
+  function project(x, y, z, w, h) {
+    var r = rotate(x, y, z, map.yaw, map.pitch), F = fit(w, h), s = F.s * map.zoom;
+    return [w / 2 + (r[0] - F.mx) * s, h / 2 - (r[1] - F.mz) * s, r[2]];
   }
 
   function drawMapFrame() {
@@ -326,10 +413,16 @@
     TICKS[0].vals.forEach(function (v, i) { var p = project(norm(v, 0), yFront * 1.12, -1.08, w, h); ctx.fillText(TICKS[0].text[i], p[0], p[1]); });
     TICKS[1].vals.forEach(function (v, i) { var p = project(xFront * 1.12, norm(v, 1), -1.08, w, h); ctx.fillText(TICKS[1].text[i], p[0], p[1]); });
     TICKS[2].vals.forEach(function (v, i) { var p = project(-xFront * 1.08, yFront * 1.08, norm(v, 2), w, h); ctx.fillText(TICKS[2].text[i], p[0], p[1]); });
-    ctx.fillStyle = ink; ctx.font = "600 12px Inter, Segoe UI, sans-serif";
-    var t0 = project(0, yFront * 1.32, -1.15, w, h); ctx.fillText(TICKS[0].title, t0[0], t0[1]);
-    var t1 = project(xFront * 1.34, 0, -1.15, w, h); ctx.fillText(TICKS[1].title, t1[0], t1[1]);
-    var t2 = project(-xFront * 1.1, yFront * 1.1, 1.22, w, h); ctx.fillText(TICKS[2].title, t2[0], t2[1]);
+    ctx.font = (w < 500 ? "700 11px" : "700 12px") + " Inter, Segoe UI, sans-serif";
+    function title(text, p) {
+      var tw = ctx.measureText(text).width + 12, x = Math.max(tw / 2 + 4, Math.min(w - tw / 2 - 4, p[0]));
+      ctx.fillStyle = cssVar("--card") || "#fff"; ctx.globalAlpha = 0.85;
+      ctx.fillRect(x - tw / 2, p[1] - 10, tw, 20);
+      ctx.globalAlpha = 1; ctx.fillStyle = ink; ctx.fillText(text, x, p[1]);
+    }
+    title(TICKS[0].title, project(0, yFront * 1.55, -1.25, w, h));
+    title(TICKS[1].title, project(xFront * 1.55, 0, -1.25, w, h));
+    title(TICKS[2].title, project(-xFront * 1.1, yFront * 1.1, 1.3, w, h));
 
     // points: background layers sorted back to front, then this product's raters on top
     var L = map.layers, bg = [L[0], L[1]], all = [];
@@ -359,6 +452,26 @@
         ctx.lineWidth = 1.2; ctx.strokeStyle = st.edge; ctx.stroke();
       }
     });
+    // label pointing at where this product's raters sit
+    var sx = 0, sz = 0, cnt = 0;
+    [L[2], L[3]].forEach(function (layer) {
+      for (var i = 0; i < layer.n; i++) {
+        var p = project(layer.pts[i * 3], layer.pts[i * 3 + 1], layer.pts[i * 3 + 2], w, h);
+        sx += p[0]; sz += p[1]; cnt++;
+      }
+    });
+    if (cnt) {
+      var label = "this product's raters";
+      ctx.font = "700 13px Inter, Segoe UI, sans-serif";
+      var tw = ctx.measureText(label).width + 16;
+      var cx = sx / cnt, cz = sz / cnt, lx = Math.max(8, Math.min(w - tw - 56, cx + 60)), lz = Math.max(28, cz - 70);
+      ctx.strokeStyle = ink; ctx.lineWidth = 1.5; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(cx, cz); ctx.lineTo(lx + tw / 2, lz + 18); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = cssVar("--card") || "#fff"; ctx.globalAlpha = 0.92;
+      ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(lx - 4, lz - 6, tw, 24, 8); else ctx.rect(lx - 4, lz - 6, tw, 24); ctx.fill();
+      ctx.globalAlpha = 1; ctx.strokeStyle = line; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = ink; ctx.textAlign = "left"; ctx.fillText(label, lx + 4, lz + 6);
+    }
   }
 
   function tick() {
@@ -382,7 +495,7 @@
       var ids = Object.keys(pointers);
       if (ids.length === 2) {
         var a = pointers[ids[0]], b = pointers[ids[1]], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (pinch) map.zoom = Math.max(0.5, Math.min(3, map.zoom * d / pinch));
+        if (pinch) map.zoom = Math.max(0.6, Math.min(3, map.zoom * d / pinch));
         pinch = d;
       } else if (last) {
         map.yaw += (e.clientX - last[0]) * 0.008;
@@ -393,8 +506,17 @@
     });
     function up(e) { delete pointers[e.pointerId]; pinch = 0; last = null; }
     canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up);
-    canvas.addEventListener("wheel", function (e) { e.preventDefault(); stopAuto(); map.zoom = Math.max(0.5, Math.min(3, map.zoom * (e.deltaY < 0 ? 1.1 : 0.9))); drawMapFrame(); }, { passive: false });
-    canvas.addEventListener("dblclick", function () { map.yaw = -0.9; map.pitch = 0.42; map.zoom = 1; drawMapFrame(); });
+    function zoomBy(k) { stopAuto(); map.zoom = Math.max(0.6, Math.min(3, map.zoom * k)); drawMapFrame(); }
+    function reset() { map.yaw = -0.9; map.pitch = 0.42; map.zoom = 1; drawMapFrame(); }
+    // a plain scroll over the map scrolls the page; only a pinch (which browsers send as ctrl + wheel) zooms
+    canvas.addEventListener("wheel", function (e) {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.08 : 0.93);
+    }, { passive: false });
+    canvas.addEventListener("dblclick", reset);
+    $("#zoom-in").addEventListener("click", function () { zoomBy(1.2); });
+    $("#zoom-out").addEventListener("click", function () { zoomBy(1 / 1.2); });
+    $("#zoom-reset").addEventListener("click", reset);
     if (window.ResizeObserver) new ResizeObserver(function () { drawMapFrame(); }).observe(canvas);
     if (window.IntersectionObserver) new IntersectionObserver(function (en) { map.visible = en[0].isIntersecting; if (map.visible) startAuto(); }).observe(canvas);
   })();
@@ -404,7 +526,19 @@
     return api("/api/accounts").then(function (a) { accounts = a; return a; });
   }
 
+  function mapCaption(data) {
+    var nF = data.raters.flagged.x.length, nN = data.raters.normal.x.length, cap = $("#map-caption");
+    cap.innerHTML = "";
+    cap.appendChild(el("b", null, "What to look for: "));
+    var t;
+    if (!nF) t = "this product's " + plural(nN, "rater (the dark blue dot) sits", "raters (dark blue dots) sit") + " among the normal light-blue accounts, away from the orange clouds of fake-looking accounts. That is a good sign.";
+    else if (nF > nN) t = nF + " of its " + (nF + nN) + " raters (yellow diamonds) sit inside the orange clouds of fake-looking accounts. That is why it is flagged.";
+    else t = nF + " of its " + (nF + nN) + " raters (yellow diamonds) sit in the orange clouds of fake-looking accounts; the other " + nN + " (dark blue dots) look like normal shoppers.";
+    cap.appendChild(document.createTextNode(t));
+  }
+
   function drawMap(data) {
+    mapCaption(data);
     loadAccounts().then(function (a) {
       var ink = cssVar("--ink") || "#16202B";
       map.layers = [
@@ -421,15 +555,29 @@
   }
 
   /* ---------------- detection breakdown ---------------- */
-  var SIGNAL_FORMAT = {
-    median_rater_days: { fmt: function (v) { return v === null ? "\u2013" : thousands(v) + " days"; }, bad: "low" },
-    short_share: { fmt: function (v) { return v === null ? "\u2013" : Math.round(v * 100) + "%"; }, bad: "high" },
-    max_burst: { fmt: function (v) { return v === null ? "\u2013" : Math.round(v) + (Math.round(v) === 1 ? " account" : " accounts"); }, bad: "high" },
-    five_star_share: { fmt: function (v) { return v === null ? "\u2013" : Math.round(v * 100) + "%"; }, bad: "high" }
+  // Plain names, what each sign means, which direction is bad, and how to show it.
+  var SIGNALS = {
+    median_rater_days: { name: "How old the raters' accounts are", bad: "low",
+      mean: "Genuine shoppers' accounts are usually years old. A product rated mostly by brand-new accounts is a warning sign.",
+      fmt: function (v) { return thousands(v) + " days"; }, max: function (v, t) { return Math.max(t.high * 1.15, v * 1.05); } },
+    short_share: { name: "Raters whose account was used for under a week", bad: "high",
+      mean: "Fake accounts are often used for a few days and then dropped.",
+      fmt: function (v) { return Math.round(v * 100) + "%"; }, max: function () { return 1; } },
+    max_burst: { name: "Biggest group of new accounts rating it within 3 days", bad: "high",
+      mean: "Several brand-new accounts rating the same product in the same few days suggests a coordinated campaign. 0 or 1 is normal.",
+      fmt: function (v) { return plural(Math.round(v), "account", "accounts"); }, max: function (v) { return Math.max(6, v * 1.1); } },
+    five_star_share: { name: "Share of ratings that are 5 stars", bad: "high",
+      mean: "Fake ratings are almost always 5 stars. Many genuine products also get lots of 5 stars, so this sign alone proves little.",
+      fmt: function (v) { return Math.round(v * 100) + "%"; }, max: function () { return 1; } }
   };
 
   function renderBreakdown(data) {
     var p = data.product, sig = data.signals || {}, low = p.suspicious_low || 0, high = p.suspicious_high || 0;
+    var cert = certainty(p);
+    $("#cert-dots").setAttribute("data-level", cert.level);
+    $("#cert-level").textContent = cert.label;
+    $("#cert-why").textContent = cert.why;
+
     var range = $("#ci-range"), point = $("#ci-point");
     range.style.left = "0%"; range.style.width = "0%"; point.style.left = "0%";
     requestAnimationFrame(function () {
@@ -437,55 +585,75 @@
       range.style.width = Math.max(1, (high - low) * 100).toFixed(1) + "%";
       point.style.left = ((p.suspicious_share || 0) * 100).toFixed(1) + "%";
     });
-    $("#ci-text").textContent = p.n_suspicious > 0
-      ? p.n_suspicious + " of " + p.n_ratings + " ratings (" + Math.round(p.suspicious_share * 100) + "%) come from flagged accounts. With 95% confidence the true share is between " + Math.round(low * 100) + "% and " + Math.round(high * 100) + "%; the score uses the lower end, so small products aren\u2019t flagged on thin evidence."
-      : "No ratings come from flagged accounts. Even allowing for chance, at most " + Math.round(high * 100) + "% could be suspicious.";
+    var lo = Math.round(low * 100), hi = Math.round(high * 100), k = p.n_suspicious || 0, n = p.n_ratings;
+    var measured = k + " of " + plural(n, "rating", "ratings") + " (" + Math.round((p.suspicious_share || 0) * 100) + "%) come from flagged accounts. ";
+    $("#ci-text").textContent = measured + (hi - lo <= 5
+      ? "The true share is almost certainly " + lo + "% to " + hi + "%."
+      : "Allowing for chance, the true share is likely between " + lo + "% and " + hi + "% (the grey band). The verdict goes by the low end, " + lo + "%, so a product is only marked down when we are confident.");
     $("#f-rf").textContent = sig.flagged_by_rf || 0;
     $("#f-burst").textContent = sig.flagged_by_burst || 0;
-    $("#f-score").textContent = sig.mean_score_flagged === null || sig.mean_score_flagged === undefined ? "\u2013" : Math.round(sig.mean_score_flagged * 100) + "%";
+    $("#f-score").textContent = sig.mean_score_flagged === null || sig.mean_score_flagged === undefined ? "none flagged" : Math.round(sig.mean_score_flagged * 100) + "%";
 
-    var ul = $("#signals"); ul.innerHTML = "";
+    $("#bd-compare").textContent = "Compared with genuine products of a similar size (" + (data.typical_label || "all sizes") + "), because bigger products naturally attract more new accounts and bigger groups.";
+    var ul = $("#signals"), nUnusual = 0; ul.innerHTML = "";
     (data.typical || []).forEach(function (t) {
-      var spec = SIGNAL_FORMAT[t.signal]; if (!spec) return;
+      var spec = SIGNALS[t.signal]; if (!spec) return;
       var v = sig[t.signal];
-      var unusual = v !== null && v !== undefined && (spec.bad === "high" ? v > t.high : v < t.low);
+      if (v === null || v === undefined) return;
+      var unusual = spec.bad === "high" ? v > t.high : v < t.low;
+      if (unusual) nUnusual++;
+      var max = spec.max(v, t), pct = function (x) { return Math.max(0, Math.min(100, (x / max) * 100)); };
       var li = el("li", "signal");
-      li.appendChild(el("span", "s-name", t.label));
-      var st = el("span", "s-status " + (unusual ? "warn" : "ok"), (unusual ? "! Unusual" : "\u2713 Normal"));
-      li.appendChild(st);
-      var bars = el("div", "s-bars"), max = Math.max(v || 0, t.typical || 0, t.high || 0) * 1.08 || 1;
-      [["This product", v, "this"], ["Typical", t.typical, "typ"]].forEach(function (row) {
-        var r = el("div", "s-bar " + row[2]);
-        r.appendChild(el("span", null, row[0]));
-        var track = el("div", "track"), fill = el("div", "fill");
-        track.appendChild(fill); r.appendChild(track);
-        r.appendChild(el("b", null, spec.fmt(row[1])));
-        bars.appendChild(r);
-        requestAnimationFrame(function () { fill.style.width = Math.min(100, ((row[1] || 0) / max) * 100).toFixed(1) + "%"; });
-      });
-      li.appendChild(bars);
+      li.appendChild(el("span", "s-name", spec.name));
+      li.appendChild(el("span", "s-status " + (unusual ? "warn" : "ok"), unusual ? "! Unusual" : "\u2713 Normal"));
+      li.appendChild(el("p", "s-mean", spec.mean));
+      var scale = el("div", "s-scale");
+      var bad = el("span", "bad " + (spec.bad === "high" ? "right" : "left"));
+      if (spec.bad === "high") bad.style.width = (100 - pct(t.high)).toFixed(1) + "%"; else bad.style.width = pct(t.low).toFixed(1) + "%";
+      scale.appendChild(bad);
+      var typ = el("span", "typ"); typ.style.left = pct(t.typical).toFixed(1) + "%"; typ.title = "Typical genuine product";
+      scale.appendChild(typ);
+      var me = el("span", "me" + (unusual ? " warn" : "")); me.style.left = "0%"; me.title = "This product";
+      scale.appendChild(me);
+      requestAnimationFrame(function () { me.style.left = pct(v).toFixed(1) + "%"; });
+      li.appendChild(scale);
+      var vals = el("div", "s-vals");
+      var a = el("span"); a.appendChild(document.createTextNode("This product: ")); a.appendChild(el("b", null, spec.fmt(v)));
+      var b = el("span"); b.appendChild(document.createTextNode("Typical: ")); b.appendChild(el("b", null, spec.fmt(t.typical)));
+      vals.appendChild(a); vals.appendChild(b);
+      li.appendChild(vals);
       ul.appendChild(li);
     });
+    var note = $("#bd-note");
+    note.hidden = !(nUnusual && p.verdict === "Reliable");
+    note.textContent = "One or two unusual signs on their own don't make a product suspicious. The verdict depends on how many of its ratings come from accounts the models flagged, shown on the left.";
   }
 
   /* ---------------- summary numbers ---------------- */
   api("/api/summary").then(function (s) {
-    var seen = (s.detection || [])[0] || {}, unseen = (s.detection || [])[1] || {};
-    var boosted = 0;
-    (s.verdicts || []).forEach(function (v) { boosted += v.boosted || 0; });
-    var flaggedBoosted = 0;
-    (s.verdicts || []).forEach(function (v) { if (v.verdict !== "Reliable") flaggedBoosted += v.boosted || 0; });
+    var byName = {};
+    (s.detection || []).forEach(function (d) { byName[d.test_set] = d; });
+    var seen = byName["seen attacks"] || {}, unseen = byName["unseen attacks"] || {};
+    var boosted = 0, flaggedBoosted = 0, highBoosted = 0, genuine = 0, genuineWarned = 0;
+    (s.verdicts || []).forEach(function (v) {
+      boosted += v.boosted || 0; genuine += (v.n || 0) - (v.boosted || 0);
+      if (v.verdict !== "Reliable") { flaggedBoosted += v.boosted || 0; genuineWarned += (v.n || 0) - (v.boosted || 0); }
+      if (v.verdict === "Highly suspicious") highBoosted += v.boosted || 0;
+    });
+    var falseRate = seen.false_pos ? (seen.false_pos / (seen.false_pos + seen.true_neg)) * 1000 : null;
     var items = [
-      [thousands(s.products), "products checked"],
-      [Math.round((seen.recall || 0) * 100) + "%", "fake accounts caught (known attack types)"],
-      [flaggedBoosted + " of " + boosted, "boosted products flagged"],
-      [Math.round((seen.precision || 0) * 100) + "%", "of flags are right"]
+      [Math.round((seen.recall || 0) * 100) + "%", "of fake accounts caught", "for the attack types the models learned from"],
+      [Math.round((unseen.recall || 0) * 100) + "%", "caught for new attack types", "attack styles the models never saw while learning"],
+      [flaggedBoosted + " of " + boosted, "boosted products flagged", highBoosted + " of them as Highly suspicious"],
+      [thousands(genuineWarned) + " of " + thousands(genuine), "genuine products get a warning",
+        falseRate === null ? "" : "about " + Math.round(falseRate) + " in 1,000 genuine accounts are flagged by mistake"]
     ];
     var box = $("#stats");
     items.forEach(function (it) {
       var c = el("div", "card stat");
       c.appendChild(el("b", null, it[0]));
-      c.appendChild(el("span", null, it[1]));
+      c.appendChild(el("span", "st-title", it[1]));
+      if (it[2]) c.appendChild(el("span", "st-note", it[2]));
       box.appendChild(c);
     });
   }).catch(function () {});
