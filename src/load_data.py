@@ -38,6 +38,7 @@ SPLIT_FILES = {
 REVIEWS_FILE = DATASET_DIR / "Video_Games.jsonl.gz"
 META_FILE = DATASET_DIR / "meta_Video_Games.jsonl.gz"
 REVIEW_SIGNALS_FILE = DATASET_DIR / "review_signals.csv.gz"
+PRODUCT_META_EXTRACT = DATASET_DIR / "product_meta.csv.gz"   # small extract of META_FILE, kept in git
 PROCESSED_FILE = PROCESSED_DIR / "ratings_clean.pkl"
 PRODUCTS_FILE = PROCESSED_DIR / "products.pkl"
 
@@ -200,6 +201,26 @@ def load_product_meta(path: Path = META_FILE, asins: set[str] | None = None) -> 
     return meta.drop_duplicates("parent_asin").reset_index(drop=True)
 
 
+def get_product_meta(asins: set[str] | None = None) -> pd.DataFrame:
+    """Return product metadata, using the small extract in git when it exists.
+
+    The full metadata file is about 100 MB, so the repo carries
+    ``product_meta.csv.gz`` (the same columns, for the products in the dataset).
+    Without it, the full file is read and the extract is written for next time.
+    """
+    if PRODUCT_META_EXTRACT.exists():
+        meta = pd.read_csv(PRODUCT_META_EXTRACT, dtype={"parent_asin": str, "title": str, "main_category": str, "store": str})
+        meta["title"] = meta["title"].fillna("")  # CSV reads an empty title back as missing
+        if asins is not None:
+            meta = meta[meta["parent_asin"].isin(asins)]
+        return meta.reset_index(drop=True)
+    meta = load_product_meta(asins=asins)
+    tmp = PRODUCT_META_EXTRACT.with_name(PRODUCT_META_EXTRACT.name + ".part")
+    meta.to_csv(tmp, index=False, compression="gzip")
+    tmp.replace(PRODUCT_META_EXTRACT)
+    return meta
+
+
 def summarize(df: pd.DataFrame) -> dict:
     """Basic size and shape of a ratings table."""
     n_users = df["user_id"].nunique()
@@ -248,7 +269,7 @@ def main() -> None:
         print("Ratings with review signals:", int(ratings["has_review_signals"].sum()))
 
     if args.meta:
-        products = load_product_meta(asins=set(ratings["parent_asin"]))
+        products = get_product_meta(asins=set(ratings["parent_asin"]))
         save_processed(products, PRODUCTS_FILE)
         print(f"Saved {len(products)} products to {PRODUCTS_FILE}")
 

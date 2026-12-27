@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import pickle
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -41,7 +42,7 @@ DOWNLOADS = {
 
 STEPS = ["raw", "clean", "features", "isolation", "detection", "recommend", "database"]
 OUTPUTS = {
-    "raw": [ld.RATINGS_FILE, ld.META_FILE],
+    "raw": [ld.RATINGS_FILE],
     "clean": [ld.PROCESSED_FILE, ld.PRODUCTS_FILE],
     "features": [
         ld.PROCESSED_DIR / "ratings_with_attacks.pkl",
@@ -67,9 +68,10 @@ OUTPUTS = {
 
 def _done(step: str) -> bool:
     if step == "raw":
-        # The full review file is needed unless its small extract was already made
+        # The two big files are needed only when their small extracts (kept in git) are missing
         reviews_ok = ld.REVIEW_SIGNALS_FILE.exists() or ld.REVIEWS_FILE.exists()
-        return reviews_ok and all(Path(p).exists() for p in OUTPUTS["raw"])
+        meta_ok = ld.PRODUCT_META_EXTRACT.exists() or ld.META_FILE.exists()
+        return reviews_ok and meta_ok and all(Path(p).exists() for p in OUTPUTS["raw"])
     if step == "features" and all(Path(p).exists() for p in OUTPUTS[step]):
         # older feature files lack the co_burst column used by the campaign detector
         return "co_burst" in pd.read_pickle(ld.PROCESSED_DIR / "user_features.pkl").columns
@@ -80,21 +82,42 @@ def _done(step: str) -> bool:
     return all(Path(p).exists() for p in OUTPUTS[step])
 
 
-def _download(url: str, path: Path) -> None:
+def _download(url: str, path: Path, attempts: int = 8) -> None:
     """Download to ``<name>.part`` and rename only when complete.
 
-    An interrupted download leaves only the .part file, so the next run
-    downloads again instead of treating a half file as done.
+    A dropped connection is retried up to ``attempts`` times, carrying on from
+    where it stopped, so a slow or unstable network can still finish. An
+    unfinished download is never mistaken for a whole file.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
     print(f"Downloading {path.name} ...", flush=True)
-    try:
-        urllib.request.urlretrieve(url, tmp)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    tmp.replace(path)
+    for attempt in range(1, attempts + 1):
+        have = tmp.stat().st_size if tmp.exists() else 0
+        request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                resumed = have and response.status == 206
+                with open(tmp, "ab" if resumed else "wb") as out:
+                    while True:
+                        chunk = response.read(1 << 20)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+            tmp.replace(path)
+            return
+        except urllib.error.HTTPError as err:
+            if err.code == 416:  # nothing left to fetch: the .part file is already whole
+                tmp.replace(path)
+                return
+            if attempt == attempts:
+                raise
+        except (OSError, urllib.error.URLError):
+            if attempt == attempts:
+                raise
+        wait = min(60, 5 * attempt)
+        print(f"  connection dropped, retrying in {wait} s (attempt {attempt + 1} of {attempts}) ...", flush=True)
+        time.sleep(wait)
 
 
 # --------------------------------------------------------------------------- steps
@@ -103,7 +126,9 @@ def _download(url: str, path: Path) -> None:
 def step_raw() -> None:
     for path, url in DOWNLOADS.items():
         if path == ld.REVIEWS_FILE and ld.REVIEW_SIGNALS_FILE.exists():
-            continue  # the small extract is already there
+            continue  # the small extract in git is used instead (about 800 MB saved)
+        if path == ld.META_FILE and ld.PRODUCT_META_EXTRACT.exists():
+            continue  # the small extract in git is used instead (about 100 MB saved)
         if not path.exists():
             _download(url, path)
 
@@ -112,7 +137,7 @@ def step_clean() -> None:
     ratings, _ = ld.preprocess_ratings(ld.load_ratings())
     pairs = set(zip(ratings["user_id"], ratings["parent_asin"]))
     ratings = ld.add_review_signals(ratings, ld.get_review_signals(pairs=pairs))
-    products = ld.load_product_meta(asins=set(ratings["parent_asin"]))
+    products = ld.get_product_meta(asins=set(ratings["parent_asin"]))
     ld.save_processed(products, ld.PRODUCTS_FILE)
     ld.save_processed(ratings)
 
