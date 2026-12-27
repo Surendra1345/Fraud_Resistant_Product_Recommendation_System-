@@ -166,7 +166,10 @@ def get_review_signals(pairs: set[tuple[str, str]] | None = None) -> pd.DataFram
         return signals
     signals = load_review_signals(pairs=pairs)
     REVIEW_SIGNALS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    signals.to_csv(REVIEW_SIGNALS_FILE, index=False)
+    # write to a temporary file first, so an interrupted run never leaves a half file
+    tmp = REVIEW_SIGNALS_FILE.with_name(REVIEW_SIGNALS_FILE.name + ".part")
+    signals.to_csv(tmp, index=False, compression="gzip")
+    tmp.replace(REVIEW_SIGNALS_FILE)
     return signals
 
 
@@ -216,9 +219,12 @@ def summarize(df: pd.DataFrame) -> dict:
 
 
 def save_processed(df: pd.DataFrame, path: Path = PROCESSED_FILE) -> Path:
+    """Save as a pickle, via a temporary file so a half-written file is never left."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_pickle(path)
+    tmp = path.with_name(path.name + ".part")
+    df.to_pickle(tmp, compression=None)
+    tmp.replace(path)
     return path
 
 

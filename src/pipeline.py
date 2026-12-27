@@ -65,6 +65,10 @@ OUTPUTS = {
 
 
 def _done(step: str) -> bool:
+    if step == "raw":
+        # The full review file is needed unless its small extract was already made
+        reviews_ok = ld.REVIEW_SIGNALS_FILE.exists() or ld.REVIEWS_FILE.exists()
+        return reviews_ok and all(Path(p).exists() for p in OUTPUTS["raw"])
     if step == "database":
         from src import build_db
 
@@ -73,11 +77,20 @@ def _done(step: str) -> bool:
 
 
 def _download(url: str, path: Path) -> None:
+    """Download to ``<name>.part`` and rename only when complete.
+
+    An interrupted download leaves only the .part file, so the next run
+    downloads again instead of treating a half file as done.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".part")
+    tmp = path.with_name(path.name + ".part")
     print(f"Downloading {path.name} ...", flush=True)
-    urllib.request.urlretrieve(url, tmp)
-    tmp.rename(path)
+    try:
+        urllib.request.urlretrieve(url, tmp)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    tmp.replace(path)
 
 
 # --------------------------------------------------------------------------- steps
