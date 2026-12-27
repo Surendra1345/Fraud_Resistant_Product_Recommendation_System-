@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TrustLens · Is this rating trustworthy?</title>
+  <meta name="description" content="Check whether a product's star rating looks manipulated, see why, and find safer similar products.">
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 56 14v18c0 14-10 24-24 28C18 56 8 46 8 32V14z' fill='%230072B2'/%3E%3Cpath d='m22 33 7 7 14-15' stroke='white' stroke-width='6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+</head>
+<body>
+  <div class="bg-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="topbar">
+    <a class="brand" href="#/" aria-label="TrustLens home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 64 64"><path d="M32 4 56 14v18c0 14-10 24-24 28C18 56 8 46 8 32V14z"/><path class="tick" d="m22 33 7 7 14-15"/></svg>
+      </span>
+      <span class="brand-name">TrustLens</span>
+    </a>
+    <nav class="topnav">
+      <a href="#how">How it works</a>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch light or dark mode" title="Light or dark mode">
+        <svg class="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><g><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></g></svg>
+        <svg class="moon" viewBox="0 0 24 24"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
+      </button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" id="top">
+      <h1>Is this rating <span class="grad">trustworthy?</span></h1>
+      <p class="lead">Search a product or paste an Amazon link. TrustLens checks who rated it, explains what looks suspicious, and suggests safer similar products.</p>
+
+      <form id="search-form" class="search" role="search" autocomplete="off">
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+        <input id="q" name="q" type="search" placeholder="Product name or Amazon link, e.g. mechanical keyboard"
+               aria-label="Product name or Amazon link" aria-controls="matches" aria-expanded="false">
+        <button type="submit" class="btn-primary">Check</button>
+        <ul id="matches" class="matches" role="listbox" hidden></ul>
+      </form>
+      <p id="search-msg" class="search-msg" role="status" aria-live="polite"></p>
+
+      <div class="chips" id="chips" aria-label="Examples">
+        <span class="chips-label">Try:</span>
+      </div>
+    </section>
+
+    <section id="result" class="result" hidden aria-live="polite">
+      <div class="grid-top">
+        <article class="card card-3d verdict-card" id="verdict-card">
+          <div class="verdict-main">
+            <p class="eyebrow">Product</p>
+            <h2 id="p-title" class="p-title"></h2>
+            <div class="verdict-row">
+              <span id="p-pill" class="pill"></span>
+              <span id="p-meta" class="meta"></span>
+            </div>
+            <p id="p-summary" class="p-summary"></p>
+          </div>
+          <div class="gauge-wrap" aria-hidden="true">
+            <div class="gauge-plate">
+              <svg class="gauge" viewBox="0 0 200 200">
+                <defs>
+                  <linearGradient id="g-shine" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#fff" stop-opacity=".55"/>
+                    <stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+                  </linearGradient>
+                </defs>
+                <circle class="g-track-shadow" cx="100" cy="108" r="78"/>
+                <circle class="g-track" cx="100" cy="100" r="78"/>
+                <circle id="g-value" class="g-value" cx="100" cy="100" r="78"/>
+                <circle class="g-shine" cx="100" cy="100" r="78"/>
+              </svg>
+              <div class="gauge-text">
+                <span id="g-number" class="g-number">0</span>
+                <span class="g-unit">out of 100</span>
+              </div>
+            </div>
+            <p class="gauge-label">Reliability score</p>
+          </div>
+        </article>
+
+        <article class="card card-3d why-card">
+          <h3>Why</h3>
+          <div class="bars3d" id="bars3d" aria-label="Average rating before and after removing suspicious ratings">
+            <div class="bar3d" data-kind="raw"><b class="bar-val"></b><div class="cube"><i class="f front"></i><i class="f top"></i><i class="f side"></i></div><span class="bar-lbl">All ratings</span></div>
+            <div class="bar3d" data-kind="clean"><b class="bar-val"></b><div class="cube"><i class="f front"></i><i class="f top"></i><i class="f side"></i></div><span class="bar-lbl">Without suspicious</span></div>
+          </div>
+          <ul id="why-list" class="why-list"></ul>
+          <div id="signs" class="signs"></div>
+          <p class="fine">These are suspicious patterns, not proven fraud.</p>
+        </article>
+      </div>
+
+      <article class="card map-card">
+        <div class="map-head">
+          <div>
+            <h3>Who rated it, in 3D</h3>
+            <p class="sub">Every dot is an account, placed by how long it was active, how quickly it rated, and how far it pushed a product above its average. Drag to rotate, pinch or scroll to zoom.</p>
+          </div>
+          <ul class="legend">
+            <li><i class="dot sky"></i>Normal accounts</li>
+            <li><i class="dot verm"></i>Flagged accounts</li>
+            <li><i class="dot blue ring"></i>This product's raters</li>
+            <li><i class="dia yellow"></i>Its flagged raters</li>
+          </ul>
+        </div>
+        <div id="map3d" class="map3d" role="img" aria-label="3D map of accounts"></div>
+      </article>
+
+      <section class="picks-sec">
+        <h3>Safer similar picks</h3>
+        <p class="sub">Rated by the same people, marked Reliable, with at least 5 genuine ratings and 3.5 stars or more.</p>
+        <div id="picks" class="picks"></div>
+      </section>
+    </section>
+
+    <section id="how" class="how">
+      <h2>How it works</h2>
+      <ol class="steps">
+        <li class="card card-3d step"><span class="step-n">1</span><h4>Read the ratings</h4><p>814,586 real Amazon ratings for video games, plus simulated fake accounts so the right answers are known.</p></li>
+        <li class="card card-3d step"><span class="step-n">2</span><h4>Spot suspicious accounts</h4><p>Isolation Forest and Random Forest look at rating behaviour: speed, timing and how far ratings sit from everyone else's.</p></li>
+        <li class="card card-3d step"><span class="step-n">3</span><h4>Score and recommend</h4><p>Each product gets a reliability score, and similar products are suggested using only trustworthy ratings.</p></li>
+      </ol>
+      <div class="stats" id="stats"></div>
+      <div class="scale">
+        <span class="scale-item"><span class="pill pill-reliable">Reliable</span>80 to 100</span>
+        <span class="scale-item"><span class="pill pill-some">Some suspicious activity</span>50 to 79</span>
+        <span class="scale-item"><span class="pill pill-high">Highly suspicious</span>below 50</span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Works for products in the Amazon Reviews 2023 Video Games dataset. Pasted links are matched by their product id; the page itself is never opened. Results describe suspicious patterns, not proven fraud.</p>
+    <p class="foot-small">Fraud-Resistant Product Recommendation System · Python, scikit-learn and SQLite</p>
+  </footer>
+
+  <script src="vendor/plotly-gl3d.min.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>

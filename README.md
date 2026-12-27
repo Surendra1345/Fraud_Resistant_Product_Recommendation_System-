@@ -8,6 +8,7 @@ Classic machine learning only: Isolation Forest, Random Forest and collaborative
 
 **Results in one line:** all 50 boosted products are flagged, no genuine product is called Highly suspicious, and cleaning brings boosted products in real users' top-10 lists from 11.2 back to 4.7 per 1,000 lists (3.6 with no attack), with recommendation quality unchanged.
 
+- **Website (TrustLens):** run `python -m src.web` and open http://localhost:8000 (see [Website](#website-trustlens))
 - **Product checker (UI):** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/07_product_checker.ipynb)
 - **Try the demo:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Surendra1345/Fraud_Resistant_Product_Recommendation_System-/blob/dev/notebooks/06_demo.ipynb)
 - **Project report:** [docs/report.md](docs/report.md)
@@ -56,7 +57,9 @@ Fraud_Resistant_Product_Recommendation_System/
 │   ├── build_db.py        # SQLite database of results, product search and reports
 │   ├── pipeline.py        # download the data and rebuild every result in one command
 │   ├── make_figures.py    # charts for the report
-│   └── ui.py              # product checker UI (ipywidgets + 3D Matplotlib)
+│   ├── ui.py              # product checker UI (ipywidgets + 3D Matplotlib)
+│   ├── web.py             # TrustLens website: built-in Python web server and JSON API
+│   └── web_static/        # the website's page, styles, script and bundled Plotly
 ├── docs/            # report.md, viva_notes.md, figures/
 ├── models/          # saved models (not in git)
 ├── requirements.txt
@@ -206,6 +209,28 @@ Verdict: HIGHLY SUSPICIOUS  (reliability 10 / 100)
  - Without those ratings, its average falls from 4.92 to 4.17 stars.
  - Most common warning signs among those accounts: account active for only a short time (55 accounts); ...
 ```
+
+### Website (TrustLens)
+
+A real website for the project, running on your own computer. It uses Python's built-in web server (`http.server`), so there is nothing extra to install and no Flask.
+
+```bash
+python -m src.pipeline   # once: downloads the data and builds dataset/fraud_results.db
+python -m src.web        # starts the site and opens http://localhost:8000
+```
+
+On a Mac, use `python3` in place of `python`. Press Ctrl+C in the terminal to stop the site. `python -m src.web --port 8080` uses another port.
+
+What it shows:
+
+- a search box that takes a product name or a pasted Amazon link, with live matches as you type, and example products to try,
+- a 3D verdict card that tilts as you move the mouse, with an animated 3D reliability gauge,
+- 3D bars of the average rating with and without suspicious ratings, and the warning signs in plain words,
+- a rotatable 3D map of every account (drag to turn it, scroll or pinch to zoom), where flagged accounts stand apart and this product's raters are highlighted,
+- safer similar picks as 3D cards; tap one to check it next,
+- a How it works section with the headline numbers.
+
+Colours follow the colour-blind-safe Okabe-Ito palette (blue Reliable, orange Some suspicious activity, vermilion Highly suspicious), and each verdict also has its own symbol (✓, !, ✕), so colour is never the only clue. There is a light and a dark mode, and the layout works on phone widths. The 3D chart library (Plotly) is bundled in `src/web_static/vendor/`, so the site works without an internet connection. Only products in the dataset can be checked; a pasted link is matched by its product id and the page itself is never opened.
 
 ### Product checker UI (notebook 07)
 
