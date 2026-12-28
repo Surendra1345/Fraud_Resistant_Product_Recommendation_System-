@@ -25,3 +25,8 @@ env/
 .DS_Store
 .vscode/
 .idea/
+
+# Small extracts of the two big Amazon files, kept in git so nobody needs the
+# 814 MB and 103 MB downloads (see README, Data). Must stay after the rules above.
+!dataset/review_signals.csv.gz
+!dataset/product_meta.csv.gz

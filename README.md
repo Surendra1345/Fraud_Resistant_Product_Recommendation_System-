@@ -78,7 +78,9 @@ Fraud_Resistant_Product_Recommendation_System/
 | `meta_Video_Games.jsonl.gz` | 103 MB | For product names | [metadata](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw/meta_categories/meta_Video_Games.jsonl.gz) |
 | `Video_Games.jsonl.gz` | 814 MB | For helpful votes and verified purchase | [full reviews](https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw/review_categories/Video_Games.jsonl.gz) |
 
-Put the files in `dataset/`, or set `FRAUD_DATASET_DIR` to the folder that holds them. From the full review file, only `helpful_vote` and `verified_purchase` are read; the review text is never used. The first run saves those two fields to `dataset/review_signals.csv.gz`, so the 814 MB file is needed only once.
+Put the files in `dataset/`, or set `FRAUD_DATASET_DIR` to the folder that holds them. From the full review file, only `helpful_vote` and `verified_purchase` are read; the review text is never used.
+
+**You don't need the two big files.** The repo already includes two small extracts made from them: `dataset/review_signals.csv.gz` (14 MB, the helpful votes and verified-purchase flags) and `dataset/product_meta.csv.gz` (product names, makers and prices for the 25,612 products). With these, `python -m src.pipeline` downloads only the 13 MB ratings file. Downloads that drop are retried and resumed automatically.
 
 **5-core data at a glance** (checked Dec 25, 2026)
 
